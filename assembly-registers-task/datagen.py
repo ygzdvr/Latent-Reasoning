@@ -345,6 +345,7 @@ class DataGenerator:
         self.num_registers = num_registers
         self.modulus = modulus
         self.max_program_len = max_program_len
+        self.enable_loops = enable_loops
         self.max_loops = min(max_loops, max_program_len // 2) if self.enable_loops and max_loops is not None else 0
         self.rng = random.Random(seed)
         self.instructions = []
@@ -355,7 +356,6 @@ class DataGenerator:
         if enable_load:
             self.instructions.append("LOAD")
 
-        self.enable_loops = enable_loops
 
         self.bracket_generator = DepthLimitedBracketGenerator(
             max_n=self.max_loops,
