@@ -1,3 +1,4 @@
+import argparse
 import math
 import random
 from typing import Dict, List, Optional, Tuple
@@ -309,7 +310,20 @@ class DataGenerator:
     `DepthLimitedBracketGenerator`, and then uses the `AssemblySimulator`
     to execute it and record the trace of register states.
     """
-    def __init__(self, num_registers: int, modulus: int, max_program_len: int, max_loops: int, seed: Optional[int] = None, termination_bias: float = 0.5, loop_dist_p: float = 0.3):
+    def __init__(
+        self,
+        num_registers: int,
+        modulus: int,
+        max_program_len: int,
+        max_loops: int,
+        seed: Optional[int] = None,
+        termination_bias: float = 0.5,
+        loop_dist_p: float = 0.3,
+        enable_add_sub: bool = False,
+        enable_cp: bool = False,
+        enable_load: bool = False,
+        enable_loops: bool = False
+    ):
         """
         Initializes the DataGenerator.
 
@@ -323,13 +337,26 @@ class DataGenerator:
                 loops towards operations that help loops terminate.
             loop_dist_p (float): The `p` parameter for a binomial distribution
                 used to sample the number of loops, controlling the density of loops.
+            enable_add_sub (bool): Enables the ADD and SUB instructions.
+            enable_cp (bool): Enables the CP instruction.
+            enable_load (bool): Enables the LOAD instruction.
+            enable_loops (bool): Enables the LOOP_START and LOOP_END instructions.
         """
         self.num_registers = num_registers
         self.modulus = modulus
         self.max_program_len = max_program_len
-        self.max_loops = min(max_loops, max_program_len // 2) if max_loops is not None else max_program_len // 2
+        self.max_loops = min(max_loops, max_program_len // 2) if self.enable_loops and max_loops is not None else 0
         self.rng = random.Random(seed)
-        self.instructions = ["CP", "LOAD", "ADD", "SUB"]
+        self.instructions = []
+        if enable_add_sub:
+            self.instructions.extend(["ADD", "SUB"])
+        if enable_cp:
+            self.instructions.append("CP")
+        if enable_load:
+            self.instructions.append("LOAD")
+
+        self.enable_loops = enable_loops
+
         self.bracket_generator = DepthLimitedBracketGenerator(
             max_n=self.max_loops,
             max_d=self.max_loops,
@@ -338,18 +365,29 @@ class DataGenerator:
         self.termination_bias_weight = termination_bias
         self.loop_dist_p = loop_dist_p
 
-    def _generate_filler_op(self, loop_control_reg: Optional[int] = None) -> Tuple:
-        """Generates a random non-loop instruction."""
+    def _generate_filler_op(self, loop_control_reg: Optional[int] = None) -> Optional[Tuple]:
+        """Generates a random non-loop instruction from the enabled set."""
         if loop_control_reg is not None and self.rng.random() < self.termination_bias_weight:
-            biased_ops = ["SUB", "ADD", "CP", "LOAD_ZERO"]
-            chosen_op = self.rng.choice(biased_ops)
-            if chosen_op == "LOAD_ZERO":
-                return ("LOAD", loop_control_reg, 0)
-            r_b = self.rng.randint(0, self.num_registers - 1)
-            if chosen_op == "CP" and self.num_registers > 1:
-                while r_b == loop_control_reg:
-                    r_b = self.rng.randint(0, self.num_registers - 1)
-            return (chosen_op, loop_control_reg, r_b)
+            biased_ops = []
+            if "SUB" in self.instructions:
+                biased_ops.append("SUB")
+            if "ADD" in self.instructions:
+                biased_ops.append("ADD")
+            if "CP" in self.instructions:
+                biased_ops.append("CP")
+            if "LOAD" in self.instructions:
+                biased_ops.append("LOAD_ZERO")
+            if biased_ops:
+                chosen_op = self.rng.choice(biased_ops)
+                if chosen_op == "LOAD_ZERO":
+                    return ("LOAD", loop_control_reg, 0)
+                r_b = self.rng.randint(0, self.num_registers - 1)
+                if chosen_op == "CP" and self.num_registers > 1:
+                    while r_b == loop_control_reg:
+                        r_b = self.rng.randint(0, self.num_registers - 1)
+                return (chosen_op, loop_control_reg, r_b)
+        if not self.instructions:
+            return None
         inst_type = self.rng.choice(self.instructions)
         r_a = self.rng.randint(0, self.num_registers - 1)
         if inst_type == "LOAD":
@@ -385,11 +423,14 @@ class DataGenerator:
             k = self.rng.choices(k_values, weights=probabilities, k=1)[0]
         else:
             k = 0
+        num_filler_slots = prog_len - (2 * k)
+        if num_filler_slots > 0 and not self.instructions:
+            return []
         program = [None] * prog_len
         if k == 0:
             for i in range(prog_len):
                 program[i] = self._generate_filler_op()
-            return program
+            return [inst for inst in program if inst is not None]
         bracket_str = self.bracket_generator.generate(k, max_depth)
         brackets = list(bracket_str)
         all_indices = list(range(prog_len))
@@ -423,7 +464,7 @@ class DataGenerator:
                     loop_start_pos = loop_control_map[i]
                     control_reg = control_reg_at_pos.get(loop_start_pos)
                 program[i] = self._generate_filler_op(loop_control_reg=control_reg)
-        return program
+        return [inst for inst in program if inst is not None]
 
     def generate_trace(
         self,
@@ -579,6 +620,10 @@ class AssemblyDataset(Dataset):
         seed: int = 42,
         termination_bias: float = 0.5,
         loop_dist_p: float = 0.3,
+        enable_add_sub: bool = False,
+        enable_cp: bool = False,
+        enable_load: bool = False,
+        enable_loops: bool = False,
     ):
         """
         Initializes the AssemblyDataset.
@@ -597,8 +642,12 @@ class AssemblyDataset(Dataset):
             include_initial_state (bool): Whether to prepend the initial state
                 to the training example string.
             seed (int): Random seed for reproducibility.
-            termination_bias (float): Bias for generating loop-terminating instructions.
+            termination_bias (float): Bias for generating potentially loop-terminating instructions.
             loop_dist_p (float): Parameter for binomial distribution of loop counts.
+            enable_add_sub (bool): Enables the ADD and SUB instructions.
+            enable_cp (bool): Enables the CP instruction.
+            enable_load (bool): Enables the LOAD instruction.
+            enable_loops (bool): Enables the LOOP_START and LOOP_END instructions.
         """
         print("Initializing AssemblyDataset.")
         self.tokenizer = AssemblyTokenizer(num_registers, modulus)
@@ -609,7 +658,11 @@ class AssemblyDataset(Dataset):
             max_loops,
             seed,
             termination_bias=termination_bias,
-            loop_dist_p=loop_dist_p
+            loop_dist_p=loop_dist_p,
+            enable_add_sub=enable_add_sub,
+            enable_cp=enable_cp,
+            enable_load=enable_load,
+            enable_loops=enable_loops,
         )
         self.max_exec_steps = max_exec_steps
         self.mode = mode
@@ -645,11 +698,11 @@ class AssemblyDataset(Dataset):
         return self.tokenizer.vocab_size
 
 
-if __name__ == '__main__':
+def main(args):
     """
-    Main execution block to demonstrate and test the data generation pipeline.
+    Main function to demonstrate and test the data generation pipeline.
     
-    This script performs two main functions:
+    This function performs two main functions:
     1.  Simulator Test: It runs a hardcoded assembly program through the
         `AssemblySimulator` to verify its correctness by checking the final
         register values against expected results.
@@ -659,53 +712,52 @@ if __name__ == '__main__':
         extracts one batch, and prints a decoded example to show the final
         data format.
     """
-    torch.manual_seed(0)
-    NUM_REGISTERS = 4
-    MODULUS = 16
-    MAX_PROG_LEN = 15
-    MAX_EXEC_STEPS = 30
-    NUM_SAMPLES = 500
-    BATCH_SIZE = 4
-    TARGET_MAX_DEPTH = 3
-
-    print("1. Testing the Simulator\n")
-    test_program = [
-        ("LOAD", 0, 3),      # PC 0: R0 = 3
-        ("LOAD", 1, 10),     # PC 1: R1 = 10
-        ("LOAD", 2, 1),      # PC 2: R2 = 1 (to be used for subtraction)
-        ("LOOP_START", 0),   # PC 3: Loop while R0 != 0
-        ("SUB", 0, 2),       # PC 4: R0 = R0 - R2  (R0--)
-        ("ADD", 1, 2),       # PC 5: R1 = R1 + R2  (R1++)
-        ("LOOP_END",),       # PC 6: End of loop
-    ]
-    print(f"Executing Program: {test_program}")
-    sim = AssemblySimulator(num_registers=NUM_REGISTERS, modulus=MODULUS)
-    sim.load_program(test_program)
-    print(f"Initial State: {sim.get_state()}")
-    for i in range(MAX_EXEC_STEPS):
-        sim.step()
-        print(f"Step {i+1:2d}: PC={sim.pc}, Regs={sim.get_state()}, Halted={sim.halted}")
-        if sim.halted:
-            break
-    print(f"\nFinal Registers: {sim.get_state()}")
-    print(f"Expected R0=0, R1=13. Got R0={sim.registers[0]}, R1={sim.registers[1]}")
-    assert sim.registers[0] == 0, "Final R0 value is incorrect!"
-    assert sim.registers[1] == 13, "Final R1 value is incorrect!"
-    print("Simulator test passed.")
+    torch.manual_seed(args.seed)
+    if args.run_test:
+        print("1. Testing the Simulator\n")
+        test_program = [
+            ("LOAD", 0, 3),      # PC 0: R0 = 3
+            ("LOAD", 1, 10),     # PC 1: R1 = 10
+            ("LOAD", 2, 1),      # PC 2: R2 = 1 (to be used for subtraction)
+            ("LOOP_START", 0),   # PC 3: Loop while R0 != 0
+            ("SUB", 0, 2),       # PC 4: R0 = R0 - R2  (R0--)
+            ("ADD", 1, 2),       # PC 5: R1 = R1 + R2  (R1++)
+            ("LOOP_END",),       # PC 6: End of loop
+        ]
+        print(f"Executing Program: {test_program}")
+        sim = AssemblySimulator(num_registers=args.num_registers, modulus=args.modulus)
+        sim.load_program(test_program)
+        print(f"Initial State: {sim.get_state()}")
+        for i in range(args.max_exec_steps):
+            sim.step()
+            print(f"Step {i+1:2d}: PC={sim.pc}, Regs={sim.get_state()}, Halted={sim.halted}")
+            if sim.halted:
+                break
+        print(f"\nFinal Registers: {sim.get_state()}")
+        print(f"Expected R0=0, R1=13. Got R0={sim.registers[0]}, R1={sim.registers[1]}")
+        assert sim.registers[0] == 0, "Final R0 value is incorrect!"
+        assert sim.registers[1] == 13, "Final R1 value is incorrect!"
+        print("Simulator test passed.")
+        print("-" * 20)
 
     print("\n\n2. Creating a Dataset and DataLoader\n")
     dataset = AssemblyDataset(
-        num_registers=NUM_REGISTERS,
-        modulus=MODULUS,
-        max_program_len=MAX_PROG_LEN,
-        max_loops=None, # can set to 0 for no loops
-        max_nesting_depth=TARGET_MAX_DEPTH,
-        num_samples=NUM_SAMPLES,
-        max_exec_steps=MAX_EXEC_STEPS,
-        mode="direct_to_final",
-        seed=0,
-        termination_bias=0.6,
-        loop_dist_p=0.4
+        num_registers=args.num_registers,
+        modulus=args.modulus,
+        max_program_len=args.max_program_len,
+        max_loops=args.max_program_len // 2,
+        max_nesting_depth=args.max_nesting_depth,
+        num_samples=args.num_samples,
+        max_exec_steps=args.max_exec_steps,
+        mode=args.mode,
+        include_initial_state=args.include_initial_state,
+        seed=args.seed,
+        termination_bias=args.termination_bias,
+        loop_dist_p=args.loop_dist_p,
+        enable_add_sub=args.enable_add_sub,
+        enable_cp=args.enable_cp,
+        enable_load=args.enable_load,
+        enable_loops=args.enable_loops,
     )
 
     print(dataset.tokenizer.token_to_id)
@@ -713,7 +765,7 @@ if __name__ == '__main__':
     pad_collate_fn = PadCollate(pad_id=dataset.tokenizer.pad_token_id)
     dataloader = DataLoader(
         dataset,
-        batch_size=BATCH_SIZE,
+        batch_size=args.batch_size,
         shuffle=True,
         collate_fn=pad_collate_fn
     )
@@ -721,11 +773,54 @@ if __name__ == '__main__':
     print(f"\nDataset size: {len(dataset)}")
     print(f"Vocabulary size: {dataset.vocab_size}")
 
-    print("\n\n3. Inspecting a Batch from the DataLoader\n")
-    first_batch = next(iter(dataloader))
-    print(f"Batch shape: {first_batch.shape}")
+    if len(dataset) > 0:
+        print("\n\n3. Inspecting a Batch from the DataLoader\n")
+        first_batch = next(iter(dataloader))
+        print(f"Batch shape: {first_batch.shape}")
+        decoded_text = dataset.tokenizer.decode(first_batch[0].tolist())
+        print(f"\nDecoded text for one sample:\n{decoded_text}")
+    else:
+        print("\nNo samples generated, skipping batch inspection.")
+    print("-" * 20)
 
-    INDEX = 1
-    print(f"\nExample #{INDEX + 1} from batch (padded):\n{first_batch[INDEX].tolist()}")
-    decoded_text = dataset.tokenizer.decode(first_batch[INDEX].tolist())
-    print(f"\nDecoded text for the above sample:\n{decoded_text}")
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(
+        description="Generate and inspect a dataset of synthetic assembly language programs.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter
+    )
+
+    func_group = parser.add_argument_group('Functionality Flags (Enable Instruction Sets)')
+    func_group.add_argument("--enable-add-sub", action="store_true", help="Enable ADD and SUB instructions.")
+    func_group.add_argument("--enable-cp", action="store_true", help="Enable CP (copy) instruction.")
+    func_group.add_argument("--enable-load", action="store_true", help="Enable LOAD instruction.")
+    func_group.add_argument("--enable-loops", action="store_true", help="Enable LOOP_START and LOOP_END instructions.")
+
+    lang_group = parser.add_argument_group('Language and Simulator Parameters')
+    lang_group.add_argument("--num-registers", type=int, default=4, help="Number of registers for the assembly language.")
+    lang_group.add_argument("--modulus", type=int, default=16, help="Modulus for arithmetic operations.")
+
+    gen_group = parser.add_argument_group('Program Generation Parameters')
+    gen_group.add_argument("--max-program-len", type=int, default=15, help="Maximum length for generated programs.")
+    gen_group.add_argument("--max-nesting-depth", type=int, default=3, help="Maximum nesting depth for loops.")
+    gen_group.add_argument("--loop-dist-p", type=float, default=0.4, help="Parameter 'p' for binomial distribution of loop counts.")
+    gen_group.add_argument("--termination-bias", type=float, default=0.6, help="Bias towards generating potentially loop-terminating instructions.")
+
+    data_group = parser.add_argument_group('Dataset and Execution Parameters')
+    data_group.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility.")
+    data_group.add_argument("--num-samples", type=int, default=500, help="Total number of examples to generate.")
+    data_group.add_argument("--batch-size", type=int, default=4, help="Batch size for the DataLoader.")
+    data_group.add_argument("--max-exec-steps", type=int, default=30, help="Maximum steps to simulate program execution.")
+    data_group.add_argument("--mode", type=str, default="direct_to_final", choices=["direct_to_final", "state_by_state"], help="Format of the output sequence.")
+    data_group.add_argument('--include-initial-state', dest='include_initial_state', action='store_true', help="Prepend the initial state to the training example.")
+    data_group.add_argument('--no-initial-state', dest='include_initial_state', action='store_false', help="Do not prepend the initial state.")
+    parser.set_defaults(include_initial_state=True)
+
+    parser.add_argument("--run-test", action="store_true", help="Run the hardcoded simulator test before generating the dataset.")
+
+    args = parser.parse_args()
+
+    if not any([args.enable_add_sub, args.enable_cp, args.enable_load, args.enable_loops]):
+        parser.error("At least one instruction type must be enabled. Use flags like --enable-load, --enable-loops, etc.")
+
+    main(args)
