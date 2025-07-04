@@ -356,7 +356,6 @@ class DataGenerator:
         if enable_load:
             self.instructions.append("LOAD")
 
-
         self.bracket_generator = DepthLimitedBracketGenerator(
             max_n=self.max_loops,
             max_d=self.max_loops,
@@ -746,7 +745,7 @@ def main(args):
         modulus=args.modulus,
         max_program_len=args.max_program_len,
         max_loops=args.max_program_len // 2,
-        max_nesting_depth=args.max_nesting_depth,
+        max_nesting_depth=min(args.max_nesting_depth, args.max_program_len // 2),
         num_samples=args.num_samples,
         max_exec_steps=args.max_exec_steps,
         mode=args.mode,
