@@ -141,7 +141,7 @@ def create_loss_mask(input_ids: torch.Tensor, tokenizer: AssemblyTokenizer) -> t
         prog_end_indices = (input_ids[i] == end_of_prog_token_id).nonzero(as_tuple=True)[0]
         if prog_end_indices.numel() > 0:
             last_bracket_idx = prog_end_indices[-1]
-            targets[i, :last_bracket_idx + 1] = -1
+            targets[i, :last_bracket_idx] = -1
         else:
             targets[i, :] = -1
             
