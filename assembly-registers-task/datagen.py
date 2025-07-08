@@ -1,6 +1,7 @@
 import argparse
 import math
 import random
+import multiprocessing
 from typing import Dict, List, Optional, Tuple
 
 import torch
@@ -227,7 +228,7 @@ class DepthLimitedBracketGenerator:
     skeleton for loops in the `DataGenerator`.
     """
 
-    def __init__(self, max_n: int, max_d: int, seed: Optional[int] = None):
+    def __init__(self, max_n: int, max_d: int):
         """
         Initializes the generator and pre-computes the DP table.
 
@@ -240,7 +241,6 @@ class DepthLimitedBracketGenerator:
             raise ValueError("Max pairs (n) and max depth (d) must be non-negative.")
         self.max_n = max_n
         self.max_d = max_d
-        self.rng = random.Random(seed)
         self.log_dp_table = self._build_log_dp_table(max_n, max_d)
 
     def _log_sum_exp(self, log_terms: List[float]) -> float:
@@ -268,7 +268,7 @@ class DepthLimitedBracketGenerator:
                 log_dp[n][d] = self._log_sum_exp(terms_to_sum)
         return log_dp
 
-    def _generate_recursive(self, n: int, d: int) -> str:
+    def _generate_recursive(self, n: int, d: int, rng: random.Random) -> str:
         """Recursively constructs a bracket sequence based on the DP table."""
         if n == 0:
             return ""
@@ -279,12 +279,12 @@ class DepthLimitedBracketGenerator:
             log_weights.append(log_a + log_b if (log_a > -math.inf and log_b > -math.inf) else -math.inf)
         max_log_weight = max(log_weights)
         exp_weights = [math.exp(w - max_log_weight) if w > -math.inf else 0 for w in log_weights]
-        chosen_k = self.rng.choices(range(n), weights=exp_weights, k=1)[0]
-        part_a = self._generate_recursive(chosen_k, d - 1)
-        part_b = self._generate_recursive(n - 1 - chosen_k, d)
+        chosen_k = rng.choices(range(n), weights=exp_weights, k=1)[0]
+        part_a = self._generate_recursive(chosen_k, d - 1, rng)
+        part_b = self._generate_recursive(n - 1 - chosen_k, d, rng)
         return f"({part_a}){part_b}"
 
-    def generate(self, n: int, max_d: int) -> str:
+    def generate(self, n: int, max_d: int, rng: random.Random) -> str:
         """
         Generates a random, well-formed bracket string.
 
@@ -299,7 +299,7 @@ class DepthLimitedBracketGenerator:
             raise ValueError("Requested n or max_d exceeds pre-computed table size.")
         if self.log_dp_table[n][max_d] == -math.inf:
             return ""
-        return self._generate_recursive(n, max_d)
+        return self._generate_recursive(n, max_d, rng)
 
 class DataGenerator:
     """
@@ -316,7 +316,6 @@ class DataGenerator:
         modulus: int,
         max_program_len: int,
         max_loops: int,
-        seed: Optional[int] = None,
         termination_bias: float = 0.5,
         loop_dist_p: float = 0.3,
         enable_add_sub: bool = False,
@@ -332,7 +331,6 @@ class DataGenerator:
             modulus (int): The modulus for arithmetic.
             max_program_len (int): The maximum length of a generated program.
             max_loops (int): The maximum number of loops in a program.
-            seed (Optional[int]): A seed for the random number generator.
             termination_bias (float): Weight to bias instruction generation inside
                 loops towards operations that help loops terminate.
             loop_dist_p (float): The `p` parameter for a binomial distribution
@@ -347,7 +345,6 @@ class DataGenerator:
         self.max_program_len = max_program_len
         self.enable_loops = enable_loops
         self.max_loops = min(max_loops, max_program_len // 2) if self.enable_loops and max_loops is not None else 0
-        self.rng = random.Random(seed)
         self.instructions = []
         if enable_add_sub:
             self.instructions.extend(["ADD", "SUB"])
@@ -359,14 +356,13 @@ class DataGenerator:
         self.bracket_generator = DepthLimitedBracketGenerator(
             max_n=self.max_loops,
             max_d=self.max_loops,
-            seed=seed
         )
         self.termination_bias_weight = termination_bias
         self.loop_dist_p = loop_dist_p
 
-    def _generate_filler_op(self, loop_control_reg: Optional[int] = None) -> Optional[Tuple]:
+    def _generate_filler_op(self, rng: random.Random, loop_control_reg: Optional[int] = None) -> Optional[Tuple]:
         """Generates a random non-loop instruction from the enabled set."""
-        if loop_control_reg is not None and self.rng.random() < self.termination_bias_weight:
+        if loop_control_reg is not None and rng.random() < self.termination_bias_weight:
             biased_ops = []
             if "SUB" in self.instructions:
                 biased_ops.append("SUB")
@@ -377,23 +373,23 @@ class DataGenerator:
             if "LOAD" in self.instructions:
                 biased_ops.append("LOAD_ZERO")
             if biased_ops:
-                chosen_op = self.rng.choice(biased_ops)
+                chosen_op = rng.choice(biased_ops)
                 if chosen_op == "LOAD_ZERO":
                     return ("LOAD", loop_control_reg, 0)
-                r_b = self.rng.randint(0, self.num_registers - 1)
+                r_b = rng.randint(0, self.num_registers - 1)
                 if chosen_op == "CP" and self.num_registers > 1:
                     while r_b == loop_control_reg:
-                        r_b = self.rng.randint(0, self.num_registers - 1)
+                        r_b = rng.randint(0, self.num_registers - 1)
                 return (chosen_op, loop_control_reg, r_b)
         if not self.instructions:
             return None
-        inst_type = self.rng.choice(self.instructions)
-        r_a = self.rng.randint(0, self.num_registers - 1)
+        inst_type = rng.choice(self.instructions)
+        r_a = rng.randint(0, self.num_registers - 1)
         if inst_type == "LOAD":
-            val = self.rng.randint(0, self.modulus - 1)
+            val = rng.randint(0, self.modulus - 1)
             return (inst_type, r_a, val)
         else:
-            r_b = self.rng.randint(0, self.num_registers - 1)
+            r_b = rng.randint(0, self.num_registers - 1)
             return (inst_type, r_a, r_b)
 
     def _calculate_binomial_weights(self, n: int, p: float) -> List[float]:
@@ -411,15 +407,15 @@ class DataGenerator:
         weights = [math.exp(lp - max_log_prob) for lp in log_probs]
         return weights
 
-    def _generate_program(self, max_depth: int) -> List[Tuple]:
+    def _generate_program(self, rng: random.Random, max_depth: int) -> List[Tuple]:
         """Generates a complete random assembly program."""
-        prog_len = self.rng.randint(1, self.max_program_len)
+        prog_len = rng.randint(1, self.max_program_len)
         possible_k = min(self.max_loops, prog_len // 2)
         if possible_k > 0:
             p = self.loop_dist_p
             k_values = list(range(possible_k + 1))
             probabilities = self._calculate_binomial_weights(possible_k, p)
-            k = self.rng.choices(k_values, weights=probabilities, k=1)[0]
+            k = rng.choices(k_values, weights=probabilities, k=1)[0]
         else:
             k = 0
         num_filler_slots = prog_len - (2 * k)
@@ -428,12 +424,12 @@ class DataGenerator:
         program = [None] * prog_len
         if k == 0:
             for i in range(prog_len):
-                program[i] = self._generate_filler_op()
+                program[i] = self._generate_filler_op(rng=rng)
             return [inst for inst in program if inst is not None]
-        bracket_str = self.bracket_generator.generate(k, max_depth)
+        bracket_str = self.bracket_generator.generate(k, max_depth, rng)
         brackets = list(bracket_str)
         all_indices = list(range(prog_len))
-        self.rng.shuffle(all_indices)
+        rng.shuffle(all_indices)
         loop_indices = sorted(all_indices[:len(brackets)])
         loop_control_map = {}
         temp_program_structure = [None] * prog_len
@@ -451,7 +447,7 @@ class DataGenerator:
         control_reg_at_pos = {}
         for i, pos in enumerate(loop_indices):
             if brackets[i] == "(":
-                reg = self.rng.randint(0, self.num_registers - 1)
+                reg = rng.randint(0, self.num_registers - 1)
                 program[pos] = ("LOOP_START", reg)
                 control_reg_at_pos[pos] = reg
             else: # ")"
@@ -462,11 +458,12 @@ class DataGenerator:
                 if i in loop_control_map:
                     loop_start_pos = loop_control_map[i]
                     control_reg = control_reg_at_pos.get(loop_start_pos)
-                program[i] = self._generate_filler_op(loop_control_reg=control_reg)
+                program[i] = self._generate_filler_op(rng=rng, loop_control_reg=control_reg)
         return [inst for inst in program if inst is not None]
 
     def generate_trace(
         self,
+        rng: random.Random,
         max_steps: int,
         max_depth: int,
         zero_initial_state: bool = False
@@ -487,11 +484,11 @@ class DataGenerator:
             - The trace of register states over time (List[List[int]]).
             - A boolean indicating if the program halted (bool).
         """
-        program = self._generate_program(max_depth)
+        program = self._generate_program(rng, max_depth)
         if zero_initial_state:
             initial_state = [0 for _ in range(self.num_registers)]
         else:
-            initial_state = [self.rng.randint(0, self.modulus - 1) for _ in range(self.num_registers)]
+            initial_state = [rng.randint(0, self.modulus - 1) for _ in range(self.num_registers)]
         simulator = AssemblySimulator(self.num_registers, self.modulus)
         simulator.load_program(program)
         simulator.set_initial_state(initial_state)
@@ -590,6 +587,42 @@ class PadCollate:
             padded_batch[i, :len(seq)] = seq
         return padded_batch
 
+def init_worker(generator_obj, tokenizer_obj):
+    """Initializes a worker process with shared objects."""
+    global worker_generator
+    global worker_tokenizer
+    worker_generator = generator_obj
+    worker_tokenizer = tokenizer_obj
+
+def _create_sample_worker(seed: int) -> torch.Tensor:
+    """A worker process task that uses pre-initialized global objects."""
+    rng = random.Random(seed)
+
+    program, initial_state, trace, halted = worker_generator.generate_trace(
+        rng,
+        worker_generator.max_exec_steps_placeholder,
+        worker_generator.max_nesting_depth_placeholder,
+        not worker_generator.include_initial_state_placeholder
+    )
+
+    program_str = format_program(program)
+    initial_state_str = format_state(initial_state, halted=False)
+    parts = []
+    if worker_generator.include_initial_state_placeholder:
+        parts.append(initial_state_str)
+    parts.append(program_str)
+
+    if worker_generator.mode_placeholder == "direct_to_final":
+        final_state = trace[-1]
+        parts.append(format_state(final_state, halted))
+    else:
+        for i in range(1, len(trace)):
+            step_halted = halted and (i >= len(trace) - 1)
+            parts.append(format_state(trace[i], step_halted))
+
+    text_example = " ".join(parts)
+    token_ids = worker_tokenizer.encode(text_example)
+    return torch.tensor(token_ids, dtype=torch.long)
 
 class AssemblyDataset(Dataset):
     """
@@ -651,37 +684,34 @@ class AssemblyDataset(Dataset):
         print("Initializing AssemblyDataset.")
         self.tokenizer = AssemblyTokenizer(num_registers, modulus)
         self.generator = DataGenerator(
-            num_registers,
-            modulus,
-            max_program_len,
-            max_loops,
-            seed,
-            termination_bias=termination_bias,
-            loop_dist_p=loop_dist_p,
-            enable_add_sub=enable_add_sub,
-            enable_cp=enable_cp,
-            enable_load=enable_load,
-            enable_loops=enable_loops,
+            num_registers, modulus, max_program_len, max_loops,
+            termination_bias, loop_dist_p, enable_add_sub, enable_cp,
+            enable_load, enable_loops
         )
         self.max_exec_steps = max_exec_steps
         self.mode = mode
         self.include_initial_state = include_initial_state
         self.max_nesting_depth = max_nesting_depth
-        print("Generating data.")
-        self.data = [self._create_sample() for _ in range(num_samples)]
+        self.generator.max_exec_steps_placeholder = max_exec_steps
+        self.generator.max_nesting_depth_placeholder = max_nesting_depth
+        self.generator.include_initial_state_placeholder = include_initial_state
+        self.generator.mode_placeholder = mode
+        print("Generating data in parallel...")
+        seeds = [seed + i for i in range(num_samples)]
+        initargs = (self.generator, self.tokenizer)
+        with multiprocessing.Pool(initializer=init_worker, initargs=initargs, processes=15) as pool:
+            self.data = pool.map(_create_sample_worker, seeds)
+        # print("\n--- Inspecting a few generated samples ---")
+        # num_to_inspect = min(3, num_samples)
+        # if num_to_inspect > 0:
+        #     for i in range(num_to_inspect):
+        #         sample_tensor = self.data[i]
+        #         print(f"\n---- Sample {i + 1}:")
+        #         print(f"  Encoded Tensor (first 50 tokens): {sample_tensor[:50].tolist()}...")
+        #         decoded_text = self.tokenizer.decode(sample_tensor.tolist())
+        #         print(f"  Decoded Text: {decoded_text}")
+        # print("----------------------------------------\n")
         print(f"Generated {num_samples} samples.")
-
-    def _create_sample(self) -> torch.Tensor:
-        """Generates, formats, and tokenizes a single training example."""
-        text_example = create_training_example(
-            self.generator,
-            self.max_exec_steps,
-            self.mode,
-            self.include_initial_state,
-            self.max_nesting_depth
-        )
-        token_ids = self.tokenizer.encode(text_example)
-        return torch.tensor(token_ids, dtype=torch.long)
 
     def __len__(self) -> int:
         """Returns the number of samples in the dataset."""
