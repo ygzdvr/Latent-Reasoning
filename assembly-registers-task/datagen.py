@@ -699,7 +699,7 @@ class AssemblyDataset(Dataset):
         print("Generating data in parallel...")
         seeds = [seed + i for i in range(num_samples)]
         initargs = (self.generator, self.tokenizer)
-        with multiprocessing.Pool(initializer=init_worker, initargs=initargs, processes=15) as pool:
+        with multiprocessing.Pool(initializer=init_worker, initargs=initargs, processes=multiprocessing.cpu_count() - 1) as pool:
             self.data = pool.map(_create_sample_worker, seeds)
         # print("\n--- Inspecting a few generated samples ---")
         # num_to_inspect = min(3, num_samples)
