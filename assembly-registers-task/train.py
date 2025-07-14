@@ -87,6 +87,8 @@ def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: As
     losses = []
     total_tokens = 0
     correct_tokens = 0
+    total_samples = 0
+    correct_samples = 0
     
     for _ in range(config.eval_iters):
         try:
@@ -96,23 +98,35 @@ def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: As
         batch = batch.to(config.device)
         labels = create_loss_mask(batch, tokenizer)
         logits, loss = model(batch[:, :-1], labels)
+
+        # Calculate token accuracy (existing)
+        predictions = torch.argmax(logits, dim=-1)
+        valid_mask = labels != -1
+        if valid_mask.sum() > 0:
+            correct_tokens += (predictions == labels)[valid_mask].sum().item()
+            total_tokens += valid_mask.sum().item()
+
+        batch_size = labels.size(0)
+
+        # Only consider valid tokens in the all operator
+        all_correct = ((predictions == labels) | ~valid_mask).all(dim=1)
+        seq_correct = all_correct.sum().item()
+
+        total_samples += batch_size
+        correct_samples += seq_correct
         
-        if loss is not None and torch.isfinite(loss):
-            losses.append(loss.item())
-            
-            # Calculate token accuracy
-            predictions = torch.argmax(logits, dim=-1)
-            valid_mask = labels != -1
-            if valid_mask.sum() > 0:
-                correct_tokens += (predictions == labels)[valid_mask].sum().item()
-                total_tokens += valid_mask.sum().item()
+        losses.append(loss.item())
+        
+        correct_tokens += ((predictions == labels) & valid_mask).sum().item()
+        total_tokens += valid_mask.sum().item()
 
     model.train()
     
     metrics = {
         'val_loss': sum(losses) / len(losses) if losses else float('inf'),
         'val_perplexity': math.exp(sum(losses) / len(losses)) if losses else float('inf'),
-        'val_accuracy': correct_tokens / total_tokens if total_tokens > 0 else 0.0
+        'val_token_accuracy': correct_tokens / total_tokens if total_tokens > 0 else 0.0,
+        'val_sequence_accuracy': correct_samples / total_samples if total_samples > 0 else 0.0
     }
     
     return metrics
