@@ -18,9 +18,10 @@ import einops
 import wandb
 
 # Import from the older datagen version
-from datagen import AssemblyDataset, AssemblySimulator, AssemblyTokenizer, PadCollate
-from model import GPT, ModelArgs
-from exp_helpers import create_experiment_directory, save_experiment_config, launch_wandb_run, save_checkpoint, cleanup_old_checkpoints
+from src.datagen import AssemblyDataset, AssemblySimulator, AssemblyTokenizer, PadCollate
+from src.model import GPT
+from src.exp_helpers import create_experiment_directory, save_experiment_config, launch_wandb_run, save_checkpoint, cleanup_old_checkpoints
+from src.configs import *
 
 
 def get_lr(it: int, config: TrainingArgs) -> float:
