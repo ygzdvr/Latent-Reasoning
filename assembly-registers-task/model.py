@@ -11,6 +11,8 @@ import time
 import einops
 
 import wandb
+from dataclasses import dataclass, field
+
 
 def norm(x: torch.Tensor) -> torch.Tensor:
     return F.rms_norm(x, x.shape[-1:], eps=1e-6).type_as(x)
@@ -41,6 +43,17 @@ class RoPE(nn.Module):
         y1 = cos * x1 - sin * x2
         y2 = sin * x1 + cos * x2
         return torch.cat((y1, y2), dim=-1).type_as(x)
+
+@dataclass
+class ModelArgs:
+    vocab_size: int = -1
+    d_model: int = 768
+    n_heads: int = 12
+    n_layers: int = 12
+    max_len: int = 256
+    rope_base: float = 1000.0 # or 10000.0
+    dropout_rate: float = 0.0
+    pad_token_id: int = -1
 
 class Attention(nn.Module):
     def __init__(self, config: ModelArgs):
@@ -73,6 +86,8 @@ class Block(nn.Module):
         x = x + self.dropout(ffn_output)
         return x
 
+
+
 class GPT(nn.Module):
     def __init__(self, config: ModelArgs):
         super().__init__()
@@ -89,3 +104,5 @@ class GPT(nn.Module):
         logits = self.lm_head(x.float())
         loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1), ignore_index=-1) if targets is not None else None
         return logits, loss
+    
+

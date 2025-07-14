@@ -16,17 +16,8 @@ import wandb
 
 # Import from the older datagen version
 from datagen import AssemblyDataset, AssemblySimulator, AssemblyTokenizer, PadCollate
-from model import GPT
-@dataclass
-class ModelArgs:
-    vocab_size: int = -1
-    d_model: int = 768
-    n_heads: int = 12
-    n_layers: int = 12
-    max_len: int = 256
-    rope_base: float = 1000.0 # or 10000.0
-    dropout_rate: float = 0.0
-    pad_token_id: int = -1
+from model import GPT, ModelArgs
+
 
 @dataclass
 class TrainingArgs:
@@ -36,7 +27,7 @@ class TrainingArgs:
     learning_rate: float = 3e-4
     weight_decay: float = 0.01
     beta1: float = 0.9
-    beta2: float = 0.95
+    beta2: float = 0.999
     grad_clip: float = 1.0
     decay_lr: bool = True
     warmup_iters: int = 1000
@@ -214,7 +205,8 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
             # Console logging
             print(f"Iter {iter_num:6d} | Val Loss: {val_metrics['val_loss']:.4f} | "
                   f"Val PPL: {val_metrics['val_perplexity']:.2f} | "
-                  f"Val Acc: {val_metrics['val_accuracy']:.3f} | "
+                  f"Val token Acc: {val_metrics['val_token_accuracy']:.3f} | "
+                  f"Val sequence Acc: {val_metrics['val_sequence_accuracy']:.3f} | "
                   f"LR: {current_lr:.2e}")
             
             # WandB logging
@@ -315,8 +307,9 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
     final_val_metrics = evaluate(model, val_loader, train_cfg, tokenizer)
     print(f"Final Val Loss: {final_val_metrics['val_loss']:.4f} | "
           f"Final Val PPL: {final_val_metrics['val_perplexity']:.2f} | "
-          f"Final Val Acc: {final_val_metrics['val_accuracy']:.3f}")
-    
+          f"Final Val token Acc: {final_val_metrics['val_token_accuracy']:.3f} | "
+          f"Final Val sequence Acc: {final_val_metrics['val_sequence_accuracy']:.3f}")
+
     if train_cfg.use_wandb:
         # Log final metrics
         final_log = {f"final_{k}": v for k, v in final_val_metrics.items()}
@@ -340,7 +333,13 @@ if __name__ == '__main__':
         pass
 
     parser = argparse.ArgumentParser(description="Train a GPT model on a synthetic assembly language.")
-    parser.add_argument('--config', type=str, default='quick_test', choices=['quick_test', 'arithmetic', 'loops'], 
+    parser.add_argument('--config', type=str, default='quick_test', choices=['quick_test', 
+                                                                             'arithmetic', 
+                                                                             'loops', 
+                                                                             'eight_step',
+                                                                             'eight_step_6_layers',
+                                                                             'sixteen_step',
+                                                                             'sixteen_step_24_layers'], 
                        help='Which configuration to run.')
     parser.add_argument('--use-wandb', action='store_true', help='Enable Weights & Biases logging.')
     parser.add_argument('--wandb-project', type=str, default='assembly-gpt', help='WandB project name.')
@@ -359,6 +358,10 @@ if __name__ == '__main__':
         'quick_test': {"num_registers": 2, "modulus": 8, "max_program_len": 8, "max_exec_steps": 2, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
         'arithmetic': {"num_registers": 4, "modulus": 16, "max_program_len": 8, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
         'loops': {"num_registers": 4, "modulus": 16, "max_program_len": 15, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 4, "max_nesting_depth": 2, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": True, "seed": 42},
+        'sixteen_step': {"num_registers": 4, "modulus": 7, "max_program_len": 16, "max_exec_steps": 16, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42},
+        'eight_step': {"num_registers": 4, "modulus": 7, "max_program_len": 8, "max_exec_steps": 8, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42},
+        'eight_step_6_layers': {"num_registers": 4, "modulus": 7, "max_program_len": 8, "max_exec_steps": 8, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42},
+        'sixteen_step_24_layers': {"num_registers": 4, "modulus": 7, "max_program_len": 16, "max_exec_steps": 16, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42}
     }
 
     d_model = 768
@@ -370,7 +373,9 @@ if __name__ == '__main__':
     log_interval = 50
     learning_rate = 1e-3
     final_learning_rate = 1e-5
-    max_len = 128
+    max_len = 512    
+    warmup_iters = 1000
+
     
     training_configs = {
         'quick_test': TrainingArgs(
@@ -403,12 +408,76 @@ if __name__ == '__main__':
             save_path=args.save_path or "/user/jalal.naghiyev/u13581/disk_space/looped/loops_gpt.pth",
             device=args.device or ("cuda" if torch.cuda.is_available() else "cpu")
         ),
+        'eight_step': TrainingArgs(
+            batch_size=batch_size, max_iters=max_iters, lr_decay_iters=max_iters, 
+            learning_rate=learning_rate, min_lr=final_learning_rate, warmup_iters=1000, 
+            log_interval=log_interval, eval_interval=eval_interval,
+            use_wandb=args.use_wandb, wandb_project=args.wandb_project,
+            wandb_entity=args.wandb_entity, wandb_run_name=args.wandb_run_name,
+            wandb_tags=args.wandb_tags + ['eight_step'], wandb_notes=args.wandb_notes,
+            save_path=args.save_path or "eight_step_gpt.pth",
+            device=args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        ),
+        'eight_step_6_layers': TrainingArgs(
+            batch_size=batch_size, max_iters=max_iters, lr_decay_iters=max_iters, 
+            learning_rate=learning_rate, min_lr=final_learning_rate, warmup_iters=warmup_iters, 
+            log_interval=log_interval, eval_interval=eval_interval,
+            save_path='eight_step_6_layers_gpt.pth',
+            use_wandb=args.use_wandb,
+            wandb_project=args.wandb_project,
+            wandb_entity=args.wandb_entity,
+            wandb_run_name=args.wandb_run_name,
+            wandb_tags=args.wandb_tags + ['eight_step_6_layers'],
+            wandb_notes=args.wandb_notes,
+            device=args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        ),
+        'sixteen_step': TrainingArgs(
+            batch_size=batch_size,
+            max_iters=max_iters,
+            lr_decay_iters=max_iters, 
+            learning_rate=learning_rate, 
+            min_lr=final_learning_rate, 
+            warmup_iters=warmup_iters, 
+            log_interval=log_interval, 
+            eval_interval=eval_interval, 
+            save_path='sixteen_step_gpt.pth',
+            use_wandb=args.use_wandb,
+            wandb_project=args.wandb_project,
+            wandb_entity=args.wandb_entity,
+            wandb_run_name=args.wandb_run_name,
+            wandb_tags=args.wandb_tags + ['sixteen_step'],
+            wandb_notes=args.wandb_notes,
+            device=args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        ),
+        'sixteen_step_24_layers': TrainingArgs(
+            batch_size=batch_size,
+            max_iters=max_iters,
+            lr_decay_iters=max_iters, 
+            learning_rate=learning_rate, 
+            min_lr=final_learning_rate, 
+            warmup_iters=warmup_iters, 
+            log_interval=log_interval, 
+            eval_interval=eval_interval, 
+            save_path='sixteen_step_24_layers_gpt.pth',
+            use_wandb=args.use_wandb,
+            wandb_project=args.wandb_project,
+            wandb_entity=args.wandb_entity,
+            wandb_run_name=args.wandb_run_name,
+            wandb_tags=args.wandb_tags + ['sixteen_step_24_layers'],
+            wandb_notes=args.wandb_notes,
+            device=args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        )
+
     }
     
     model_configs = {
         'quick_test': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
         'arithmetic': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
         'loops': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=8, max_len=max_len),
+        'eight_step': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'eight_step_6_layers': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=6, max_len=128),
+        'sixteen_step': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'sixteen_step_24_layers': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=24, max_len=max_len)
     }
 
     print(f"Running with configuration: {args.config}")
