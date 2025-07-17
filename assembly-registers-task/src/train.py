@@ -37,7 +37,7 @@ class TrainingArgs:
     eval_interval: int = 500
     eval_iters: int = 100
     seed: int = 42
-    train_split: float = 0.9
+    train_split: float = 0.8
     save_path: str = "assembly_gpt_final.pth"
     
     # WandB specific arguments

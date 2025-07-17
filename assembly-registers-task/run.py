@@ -1,0 +1,120 @@
+# Standard library imports
+import os
+import json
+import math
+import time
+import random
+import argparse
+import glob
+from datetime import datetime
+from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Optional, Tuple, Any
+
+# PyTorch imports
+import torch
+import torch.multiprocessing as mp
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, random_split, Dataset
+
+# Third-party imports
+import einops
+import wandb
+
+# Local imports (your custom modules)
+from src.datagen import AssemblyDataset, AssemblySimulator, AssemblyTokenizer, PadCollate
+from src.model import GPT
+from src.new_train import *
+from src.exp_helpers import *
+from src.configs import *
+
+
+    
+
+
+if __name__ == '__main__':
+
+    parser = argparse.ArgumentParser(description="Train a GPT model on a synthetic assembly language.")
+    parser.add_argument('--config', type=str, default='quick_test', choices=['quick_test', 
+                                                                             'arithmetic_copy_load_8', 
+                                                                             'arithmetic_copy_load_16', 
+                                                                             'arithmetic_copy_load_64', 
+                                                                             'arithmetic_copy_load_128', 
+                                                                             'loops', 
+                                                                             'eight_step',
+                                                                             'eight_step_6_layers',
+                                                                             'sixteen_step',
+                                                                             'sixteen_step_24_layers'], 
+                       help='Which configuration to run.')
+    parser.add_argument('--use-wandb', action='store_true', help='Enable Weights & Biases logging.')
+    parser.add_argument('--wandb-project', type=str, default='assembly-gpt', help='WandB project name.')
+    parser.add_argument('--wandb-entity', type=str, default=None, help='WandB entity/username.')
+    parser.add_argument('--wandb-run-name', type=str, default=None, help='WandB run name.')
+    parser.add_argument('--wandb-tags', nargs='*', default=[], help='WandB tags for the run.')
+    parser.add_argument('--wandb-notes', type=str, default=None, help='WandB notes for the run.')
+    parser.add_argument('--save-path', type=str, default=None, help='Path to save the trained model.')
+    parser.add_argument('--device', type=str, default=None, help='Device to use (cuda, cpu, or specific GPU like cuda:0).')
+    
+    args = parser.parse_args()
+    
+    num_samples = 10 ** 6
+
+    data_configs = {
+        'arithmetic_copy_load_8': {"num_registers": 4, "modulus": 16, "max_program_len": 8, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
+        'arithmetic_copy_load_16': {"num_registers": 4, "modulus": 16, "max_program_len": 16, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
+        'arithmetic_copy_load_64': {"num_registers": 4, "modulus": 16, "max_program_len": 64, "max_exec_steps": 512, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
+        'arithmetic_copy_load_128': {"num_registers": 4, "modulus": 16, "max_program_len": 128, "max_exec_steps": 512, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
+        
+        'sixteen_step': {"num_registers": 4, "modulus": 7, "max_program_len": 16, "max_exec_steps": 16, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42},
+        'eight_step': {"num_registers": 4, "modulus": 7, "max_program_len": 8, "max_exec_steps": 8, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42},
+        'eight_step_6_layers': {"num_registers": 4, "modulus": 7, "max_program_len": 8, "max_exec_steps": 8, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42},
+        'sixteen_step_24_layers': {"num_registers": 4, "modulus": 7, "max_program_len": 16, "max_exec_steps": 16, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode": "state_by_state", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": False, "enable_loops": False, "seed": 42}
+    }
+    
+    d_model = 768
+    n_heads = 12
+    n_layers = 12
+    max_len = 512
+    
+    model_configs = {
+        'quick_test': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'arithmetic_copy_load_8': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'arithmetic_copy_load_16': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'arithmetic_copy_load_64': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'arithmetic_copy_load_128': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+
+        'loops': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=8, max_len=max_len),
+        'eight_step': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'eight_step_6_layers': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=6, max_len=128),
+        'sixteen_step': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=n_layers, max_len=max_len),
+        'sixteen_step_24_layers': ModelArgs(d_model=d_model, n_heads=n_heads, n_layers=24, max_len=max_len)
+    }
+
+    print(f"Running with configuration: {args.config}")
+    if args.use_wandb:
+        print(f"WandB logging enabled. Project: {args.wandb_project}")
+    
+    # Check CUDA availability and print device info
+    if torch.cuda.is_available():
+        print(f"CUDA available: {torch.cuda.device_count()} GPU(s)")
+        for i in range(torch.cuda.device_count()):
+            print(f"  GPU {i}: {torch.cuda.get_device_name(i)}")
+    else:
+        print("CUDA not available, will use CPU")
+    
+    # Create training configuration using the TrainingArgs class
+    training_config = TrainingArgs(
+        max_iters = 100000,
+        use_wandb=args.use_wandb,
+        wandb_project=args.wandb_project,
+        wandb_entity=args.wandb_entity,
+        wandb_run_name=args.wandb_run_name,
+        wandb_tags=args.wandb_tags,
+        wandb_notes=args.wandb_notes,
+        save_path=args.save_path,
+        device=args.device if args.device else ("cuda" if torch.cuda.is_available() else "cpu")
+    )
+    print(f"Using device: {training_config.device}")
+    
+    model, final_metrics, exp_dir = train(model_configs[args.config], data_configs[args.config], training_config)
