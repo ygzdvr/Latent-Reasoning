@@ -42,7 +42,7 @@ class TrainingArgs:
     wandb_notes: Optional[str] = None
     
     # Experiment management
-    base_exp_dir: str = "/user/jalal.naghiyev/u13581/disk_space/looped_exp"
+    base_exp_dir: str = "./experiments"
     exp_name: Optional[str] = None  # Will be auto-generated if None
     save_every: int = 1000  # Save checkpoint every N iterations
     keep_last_n_checkpoints: int = 5  # Keep only last N checkpoints

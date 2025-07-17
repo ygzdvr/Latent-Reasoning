@@ -2,3 +2,6 @@
 *.out
 wandb/
 __pycache__/
+experiments/
+*.pyc
+*.pkl
