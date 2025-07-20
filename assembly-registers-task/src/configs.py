@@ -17,16 +17,16 @@ class ModelArgs:
 class TrainingArgs:
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     batch_size: int = 64
-    max_iters: int = 10000
-    learning_rate: float = 3e-4
+    max_iters: int = 45000
+    learning_rate: float = 3e-4 * 12
     weight_decay: float = 0.01
     beta1: float = 0.9
     beta2: float = 0.999
     grad_clip: float = 1.0
     decay_lr: bool = True
     warmup_iters: int = 1000
-    lr_decay_iters: int = 15000
-    min_lr: float = 3e-5
+    lr_decay_iters: int = 45000
+    min_lr: float = 0.0
     log_interval: int = 50
     eval_interval: int = 500
     eval_iters: int = 100
