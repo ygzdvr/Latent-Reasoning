@@ -18,7 +18,7 @@ class TrainingArgs:
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     batch_size: int = 64
     max_iters: int = 45000
-    learning_rate: float = 3e-4 * 12
+    learning_rate: float = 12 * 1e-4
     weight_decay: float = 0.01
     beta1: float = 0.9
     beta2: float = 0.999
