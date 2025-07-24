@@ -49,6 +49,53 @@ def create_loss_mask(input_ids: torch.Tensor, tokenizer: AssemblyTokenizer) -> t
     targets[input_ids[:, 1:] == tokenizer.pad_token_id] = -1
     return targets
 
+# this is meant to be a wrapper for the evaluate function below
+# it loads in a previously saved model from model_path
+def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs, path: str)->dict: 
+
+    
+        # Create experiment directory
+    exp_dir = create_experiment_directory(model_cfg, train_cfg)
+    
+    # Save experiment configurations
+    save_experiment_config(exp_dir, model_cfg, data_cfg, train_cfg)
+    
+    # Launch WandB run if enabled
+    wandb_run_name = launch_wandb_run(model_cfg, data_cfg, train_cfg, exp_dir)
+
+    # Set seeds
+    random.seed(train_cfg.seed)
+    torch.manual_seed(train_cfg.seed)
+
+    # Create dataset and tokenizer
+    print("Creating Eval dataset...")
+    val_set = AssemblyDataset(**data_cfg)
+    tokenizer = val_set.tokenizer
+    model_cfg.vocab_size, model_cfg.pad_token_id = val_set.vocab_size, tokenizer.pad_token_id
+    pad_collate = PadCollate(pad_id=tokenizer.pad_token_id)
+    val_loader = DataLoader(val_set, batch_size=train_cfg.batch_size, shuffle=False, collate_fn=pad_collate)
+    
+    print(f"Val: {len(val_set)}. Vocab: {model_cfg.vocab_size}.")
+
+    # Initialize model and optimizer
+    model = GPT(model_cfg).to(train_cfg.device)
+    # Load the ckpt onto the same device as the model
+    ckpt = torch.load(path, map_location=train_cfg.device)
+
+    if isinstance(ckpt, dict):
+        model.load_state_dict(ckpt["model_state_dict"], strict=True)
+
+    else:
+        # file is a bare state‑dict (torch.save(model.state_dict()))
+        model.load_state_dict(ckpt, strict=True)
+
+    model.eval() 
+    print(f"Loaded weights from {path}")
+    metrics = evaluate(model, val_loader, train_cfg, tokenizer)
+    return metrics
+
+
+
 
 @torch.no_grad()
 def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: AssemblyTokenizer) -> Dict[str, float]:

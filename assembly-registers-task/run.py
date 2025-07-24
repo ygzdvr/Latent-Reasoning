@@ -34,6 +34,8 @@ from src.configs import *
 
 
 if __name__ == '__main__':
+    # example command python run.py --config="arithmetic_copy_load_16"
+    # TODO: command python run.py fails with key error 'quick_test'
 
     parser = argparse.ArgumentParser(description="Train a GPT model on a synthetic assembly language.")
     parser.add_argument('--config', type=str, default='quick_test', choices=['quick_test', 
@@ -117,4 +119,10 @@ if __name__ == '__main__':
     )
     print(f"Using device: {training_config.device}")
     
+    # code for running eval on pretrained model
+    path_to_pretrained_model="/home/ext-jjunkin/data_snatha11/Experiments-for-Latent-Reasoning-And-Looped-Transformers/assembly-registers-task/experiments/20250724_093539_layers-12_heads-12_model-dim-768_seq-len-512/checkpoints/best_model.pth" # replace this with the global path to your own model 
+    metrics = eval_wrapper(model_configs[args.config], data_configs[args.config], training_config, path_to_pretrained_model)
+    print(metrics)
+    
+    # running training on new model
     model, final_metrics, exp_dir = train(model_configs[args.config], data_configs[args.config], training_config)
