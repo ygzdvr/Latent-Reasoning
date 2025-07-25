@@ -14,7 +14,7 @@ if __name__ == '__main__':
     data_configs = {
         'arithmetic_copy_load_8': {"num_registers": 4, "modulus": 16, "max_program_len": 8, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode":
                                    "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
-        'arithmetic_copy_load_16': {"num_registers": 4, "modulus": 16, "max_program_len": 16, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode":
+        'arithmetic_copy_load_16': {"num_registers": 4, "modulus": 16, "max_program_len": 64, "max_exec_steps": 20, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode":
                                     "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
         'arithmetic_copy_load_64': {"num_registers": 4, "modulus": 16, "max_program_len": 64, "max_exec_steps": 512, "num_samples": num_samples, "max_loops": 0, "max_nesting_depth": 0, "mode":
                                     "direct_to_final", "include_initial_state": True, "enable_add_sub": True, "enable_cp": True, "enable_load": True, "enable_loops": False, "seed": 42},
@@ -117,6 +117,8 @@ if __name__ == '__main__':
         device=args.device if args.device else ("cuda" if torch.cuda.is_available() else "cpu")
     )
     print(f"Using device: {training_config.device}")
+    model, final_metrics, exp_dir = train(model_configs[args.config], data_configs[args.config], training_config)
+    print(final_metrics)
     
 """
     model, final_metrics, exp_dir = train(model_configs[args.config], data_configs[args.config], training_config)

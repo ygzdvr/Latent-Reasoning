@@ -4,6 +4,7 @@ import torch
 
 @dataclass
 class ModelArgs:
+    block_size: int = 2048
     vocab_size: int = -1
     d_model: int = 768
     n_heads: int = 12
@@ -12,6 +13,11 @@ class ModelArgs:
     rope_base: float = 1000.0 # or 10000.0
     dropout_rate: float = 0.0
     pad_token_id: int = -1
+    #UT args
+    max_loops: int = 8
+    min_loops: int = 1  
+    fixed_loops: int = 4
+    use_input_injection: bool = False
     
 @dataclass
 class TrainingArgs:
