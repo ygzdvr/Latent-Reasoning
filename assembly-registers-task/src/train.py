@@ -11,10 +11,11 @@ import time
 import wandb
 
 # Import from the older datagen version
-from src.datagen import AssemblyDataset, AssemblyTokenizer, PadCollate
+from src.datagen_parallel import AssemblyDataset, AssemblyTokenizer, PadCollate
 from src.model import GPT
 from src.exp_helpers import create_experiment_directory, save_experiment_config, launch_wandb_run, save_checkpoint
-from src.configs import TrainingArgs, ModelArgs
+from src.configs import TrainingArgs, ModelArgs, DatasetArgs
+from dataclasses import asdict
 
 
 def get_lr(it: int, config: TrainingArgs, n_layers: int) -> float:
@@ -46,7 +47,7 @@ def create_loss_mask(input_ids: torch.Tensor, tokenizer: AssemblyTokenizer) -> t
 
 # this is meant to be a wrapper for the evaluate function below
 # it loads in a previously saved model from model_path
-def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs, path: str)->dict: 
+def eval_wrapper(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs, path: str)->dict: 
 
     
         # Create experiment directory
@@ -64,7 +65,9 @@ def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: Trai
 
     # Create dataset and tokenizer
     print("Creating Eval dataset...")
-    val_set = AssemblyDataset(**data_cfg)
+    dataset_params = asdict(data_cfg)
+    dataset_params.pop('extra', None)
+    val_set = AssemblyDataset(**dataset_params)
     tokenizer = val_set.tokenizer
     model_cfg.vocab_size, model_cfg.pad_token_id = val_set.vocab_size, tokenizer.pad_token_id
     pad_collate = PadCollate(pad_id=tokenizer.pad_token_id)
@@ -136,7 +139,7 @@ def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: As
     return metrics
 
 
-def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs):
+def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
     """Enhanced training function with experiment management."""
     
     # Create experiment directory
@@ -149,12 +152,14 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
     wandb_run_name = launch_wandb_run(model_cfg, data_cfg, train_cfg, exp_dir)
 
     # Set seeds
-    random.seed(train_cfg.seed)
-    torch.manual_seed(train_cfg.seed)
+    random.seed(data_cfg.seed)
+    torch.manual_seed(data_cfg.seed)
 
     # Create dataset and tokenizer
     print("Creating dataset...")
-    dataset = AssemblyDataset(**data_cfg)
+    dataset_params = asdict(data_cfg)
+    dataset_params.pop('extra', None)
+    dataset = AssemblyDataset(**dataset_params)
     tokenizer = dataset.tokenizer
     model_cfg.vocab_size, model_cfg.pad_token_id = dataset.vocab_size, tokenizer.pad_token_id
 

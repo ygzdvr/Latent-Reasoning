@@ -135,7 +135,6 @@ class AssemblySimulator:
             raise ValueError("Malformed program: Unmatched LOOP_START.")
         return mapping
 
-
 class AssemblyTokenizer:
     """
     Handles the conversion between textual assembly/state and integer token IDs.
@@ -216,7 +215,6 @@ class AssemblyTokenizer:
             str: The decoded string, with padding tokens removed.
         """
         return " ".join([self.id_to_token[id] for id in token_ids if id != self.pad_token_id])
-
 
 class DepthLimitedBracketGenerator:
     """
@@ -501,7 +499,6 @@ class DataGenerator:
             trace.append(simulator.get_state())
         return program, initial_state, trace, simulator.halted
 
-
 def format_program(program: List[Tuple]) -> str:
     """Formats a program from its internal tuple representation to a string."""
     outer_parts = []
@@ -517,13 +514,11 @@ def format_program(program: List[Tuple]) -> str:
         outer_parts.append(f"[ {' '.join(inner_parts)} ]")
     return " ".join(outer_parts)
 
-
 def format_state(state: List[int], halted: bool) -> str:
     """Formats a register state and halt status into a string."""
     vals = " ".join([f"VAL_{v}" for v in state])
     halt_token = "HALTED_1" if halted else "HALTED_0"
     return f"{{ {vals} {halt_token} }}"
-
 
 def create_training_example(
     generator: DataGenerator,
@@ -550,7 +545,6 @@ def create_training_example(
     else:
         raise ValueError(f"Unknown mode: {mode}")
     return " ".join(parts)
-
 
 class PadCollate:
     """
@@ -726,7 +720,6 @@ class AssemblyDataset(Dataset):
         """Returns the vocabulary size of the tokenizer."""
         return self.tokenizer.vocab_size
 
-
 def main(args):
     """
     Main function to demonstrate and test the data generation pipeline.
@@ -811,7 +804,6 @@ def main(args):
     else:
         print("\nNo samples generated, skipping batch inspection.")
     print("-" * 20)
-
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(

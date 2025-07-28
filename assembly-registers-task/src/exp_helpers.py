@@ -13,7 +13,7 @@ import wandb
 
 # Local imports - adjust these based on your actual module structure
 from src.model import GPT
-from src.configs import ModelArgs, TrainingArgs
+from src.configs import ModelArgs, TrainingArgs, DatasetArgs
 
 def create_experiment_directory(model_cfg: ModelArgs, train_cfg: TrainingArgs) -> str:
     """
@@ -41,7 +41,7 @@ def create_experiment_directory(model_cfg: ModelArgs, train_cfg: TrainingArgs) -
     return exp_dir
 
 
-def save_experiment_config(exp_dir: str, model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs):
+def save_experiment_config(exp_dir: str, model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
     """Save all configuration files to the experiment directory."""
     config_dir = os.path.join(exp_dir, "config")
     
@@ -56,12 +56,12 @@ def save_experiment_config(exp_dir: str, model_cfg: ModelArgs, data_cfg: Dict[st
     
     # Save data config
     with open(os.path.join(config_dir, "data_config.json"), "w") as f:
-        json.dump(data_cfg, f, indent=2)
+        json.dump(asdict(data_cfg), f, indent=2)
     
     print(f"Saved configuration files to {config_dir}")
 
 
-def launch_wandb_run(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs, exp_dir: str) -> Optional[str]:
+def launch_wandb_run(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs, exp_dir: str) -> Optional[str]:
     """
     Launch WandB run if enabled.
     Returns the WandB run name if successful, None otherwise.
@@ -73,7 +73,7 @@ def launch_wandb_run(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: 
     wandb_config = {
         "model": asdict(model_cfg),
         "training": asdict(train_cfg),
-        "data": data_cfg,
+        "data": asdict(data_cfg),
         "experiment_dir": exp_dir
     }
     
