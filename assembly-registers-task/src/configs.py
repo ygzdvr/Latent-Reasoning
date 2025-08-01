@@ -5,6 +5,7 @@ import torch
 @dataclass
 class ModelArgs:
     block_size: int = 2048
+    n_positions: int = 2048 
     vocab_size: int = -1
     d_model: int = 768
     n_heads: int = 12

@@ -1,157 +1,107 @@
 import torch
 import torch.nn as nn
-from transformers import GPT2Model, GPT2Config
 import torch.nn.functional as F
-from typing import Optional, Tuple
+from transformers import GPT2Model, GPT2Config
 import random
 
-import torch
-import torch.nn as nn
-from transformers import GPT2Model, GPT2Config
-import torch.nn.functional as F
-from typing import Optional, Tuple
-import random
-
-class GeneralTransformerModel(nn.Module):
-    def __init__(self, n_dims, n_positions, n_embd=128, n_layer=12, n_head=4, linear_embedding=False):
-        super(GeneralTransformerModel, self).__init__()
-        configuration = GPT2Config(
-            n_positions=n_positions,
-            n_embd=n_embd,
-            n_layer=n_layer,
-            n_head=n_head,
-            resid_pdrop=0.0,
-            embd_pdrop=0.0,
-            attn_pdrop=0.0,
-            use_cache=False,
-        )
-        self.name = f"gpt2_embd={n_embd}_layer={n_layer}_head={n_head}"
-        self.n_positions = n_positions
-        self.n_dims = n_dims
-        if linear_embedding:
-            self._read_in = nn.Linear(n_dims, n_embd)
-        else:
-            self._read_in = nn.Embedding(n_dims, n_embd)
-        self._backbone = GPT2Model(configuration)
-        self._read_out = nn.Linear(n_embd, n_dims)
-
-    def forward_no_position(self, zs, attention_mask=None):
-        embeds = self._read_in(zs)
-        output = self._backbone(inputs_embeds=embeds, attention_mask=attention_mask).last_hidden_state
-        prediction = self._read_out(output)
-        return prediction
-    
-    def forward_single(self, embeds, attention_mask=None):
-        output = self._backbone(inputs_embeds=embeds, attention_mask=attention_mask).last_hidden_state
-        return output
-    
-    def looped_forward(self, zs, horizon, attention_mask=None):
-        # input injection
-        zs = self._read_in(zs)
-        output = torch.zeros_like(zs).to(zs.device)
-        output_list = []
-        for i in range(horizon):
-            output = self.forward_single(output+zs, attention_mask)
-            output_list.append(self._read_out(output).clone())
-        return output_list
-    
-    def looped_forward_without(self, zs, horizon, attention_mask=None):
-        # no injection
-        output = self._read_in(zs)
-        output_list = []
-        for i in range(horizon):
-            output = self.forward_single(output, attention_mask)
-            output_list.append(self._read_out(output).clone())
-        return output_list
-
+# Assuming ModelArgs is defined in src.configs
+from src.configs import ModelArgs
 
 class LoopedGPT(nn.Module):
     """
-    Simple wrapper to make GeneralTransformerModel work with standard training script.
+    A Looped Transformer model adapted for Next-Token Prediction (NTP).
+
+    This model wraps a GPT-2 backbone and performs a random number of
+    recurrent loops on the input sequence before generating logits.
+    The number of loops is chosen randomly for each forward pass.
     """
-    
-    def __init__(self, config):
+    def __init__(self, model_cfg: ModelArgs, **kwargs):
         super(LoopedGPT, self).__init__()
         
-        # Extract config values
-        self.vocab_size = config.vocab_size
-        self.pad_token_id = getattr(config, 'pad_token_id', 0)
-        
-        # Looping parameters with defaults
-        self.max_loops = getattr(config, 'max_loops', 8)
-        self.min_loops = getattr(config, 'min_loops', 1)
-        self.use_input_injection = getattr(config, 'use_input_injection', False)
-        self.fixed_loops = getattr(config, 'fixed_loops', 4)
-        
-        # Create the underlying model
-        self.model = GeneralTransformerModel(
-            n_dims=self.vocab_size,  # n_dims = vocab_size for token prediction
-            n_positions=config.block_size,
-            n_embd=config.d_model,    # Your config uses d_model, not n_embd
-            n_layer=config.n_layers,  # Your config uses n_layers, not n_layer
-            n_head=config.n_heads,    # Your config uses n_heads, not n_head
-            linear_embedding=False  # Use embedding for tokens
+        # GPT-2 model configuration, now built from the config object
+        configuration = GPT2Config(
+            n_positions=model_cfg.n_positions,
+            n_embd=model_cfg.d_model,
+            n_layer=model_cfg.n_layers,
+            n_head=model_cfg.n_heads,
+            resid_pdrop=model_cfg.dropout_rate,
+            embd_pdrop=model_cfg.dropout_rate,
+            attn_pdrop=model_cfg.dropout_rate,
+            use_cache=False,
+            # Set the vocab size from the config object
+            vocab_size=model_cfg.vocab_size
         )
         
-        # For clarity: the _read_out layer IS the lm_head
-        self.lm_head = self.model._read_out
-    
-    def get_num_loops(self):
-        """Sample number of loops during training."""
-        if self.training:
-            return random.randint(self.min_loops, self.max_loops)
-        else:
-            return self.fixed_loops
-    
-    def forward(self, input_ids, labels=None, attention_mask=None):
-        """
-        Forward pass compatible with training script.
+        # Store loop and injection settings from the config
+        self.input_injection = model_cfg.use_input_injection
+        self.min_loops = model_cfg.min_loops
+        self.max_loops = model_cfg.max_loops
         
+        # The backbone is a standard GPT2Model
+        self._backbone = GPT2Model(configuration)
+        
+        # The lm_head projects the backbone's output to the vocabulary space.
+        # It shares weights with the token embeddings, a common practice.
+        self.lm_head = nn.Linear(model_cfg.d_model, model_cfg.vocab_size, bias=False)
+        self.lm_head.weight = self._backbone.wte.weight
+
+
+    def forward(self, idx, targets=None, attention_mask=None, num_loops_for_val=0):
+        """
+        Performs a forward pass with a random number of loops.
+
         Args:
-            input_ids: [batch_size, seq_len] - the input tokens (already shifted by training script)
-            labels: [batch_size, seq_len] - the target tokens (from create_loss_mask)
-            attention_mask: [batch_size, seq_len] (optional)
-            
+            idx (torch.Tensor): Input token indices.
+            targets (torch.Tensor, optional): Target token indices for loss calculation.
+            attention_mask (torch.Tensor, optional): The attention mask.
+
         Returns:
-            logits: [batch_size, seq_len, vocab_size] - predictions for each position
-            loss: scalar loss if labels provided
+            tuple: A tuple containing logits and the calculated loss.
         """
-        num_loops = self.get_num_loops()
+        device = idx.device
+        batch_size, seq_len = idx.size()
+
+        # 1. Get token embeddings from the backbone's embedding layer
+        token_embeds = self._backbone.wte(idx)
         
-        # Run looped forward pass
-        if self.use_input_injection:
-            outputs = self.model.looped_forward(input_ids, num_loops, attention_mask)
+        # 2. ✅ ADD POSITIONAL ENCODING
+        # Create position IDs (0, 1, 2, ..., seq_len-1)
+        position_ids = torch.arange(0, seq_len, dtype=torch.long, device=device).unsqueeze(0)
+        # Get position embeddings from the backbone's position embedding layer
+        position_embeds = self._backbone.wpe(position_ids)
+        # Add token and position embeddings to get the final input embeddings
+        initial_embeds = token_embeds + position_embeds
+
+        # 3. Initialize the recurrent state based on the mode
+        if self.input_injection:
+            output_embeds = torch.zeros_like(initial_embeds)
         else:
-            outputs = self.model.looped_forward_without(input_ids, num_loops, attention_mask)
+            output_embeds = initial_embeds
         
-        # Get final output (this already went through lm_head/_read_out in looped_forward)
-        logits = outputs[-1]  # [batch_size, seq_len, vocab_size]
+        # 4. Determine the number of loops for this batch randomly
+        n_loops = random.randint(self.min_loops, self.max_loops)
+
+        # Optional: use a fixed number of loops for deterministic validation
+        if num_loops_for_val > 0:
+            n_loops = num_loops_for_val
+            
+        # 5. Perform the recurrent loops
+        for _ in range(n_loops):
+            if self.input_injection:
+                input_for_this_loop = output_embeds + initial_embeds
+            else:
+                input_for_this_loop = output_embeds
+            
+            # The backbone processes the full sequence at once
+            output_embeds = self._backbone(inputs_embeds=input_for_this_loop,
+                                           attention_mask=attention_mask).last_hidden_state
+
+        # 6. Final projection to logits
+        logits = self.lm_head(output_embeds)
         
-        # Loss calculation - exactly matching your training script expectation
+        # 7. Calculate NTP loss if targets are provided
         loss = None
-        if labels is not None:
-            # Labels are already properly masked by create_loss_mask function
-            # Just compute cross entropy on flattened tensors
-            loss = F.cross_entropy(
-                logits.view(-1, logits.size(-1)),  # [batch_size * seq_len, vocab_size]
-                labels.view(-1),                   # [batch_size * seq_len]
-                ignore_index=-1
-            )
-        
+        if targets is not None:
+            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1), ignore_index=-1)
+            
         return logits, loss
-
-
-def build_general_model(conf, y_dim=1):
-    """Factory function for compatibility."""
-    if conf.family == "gpt2":
-        model = GeneralTransformerModel(
-            n_dims=conf.n_dims,
-            n_positions=conf.n_positions,
-            n_embd=conf.n_embd,
-            n_layer=conf.n_layer,
-            n_head=conf.n_head,
-            linear_embedding=conf.linear_embedding,
-        )
-    else:
-        raise NotImplementedError
-    return model

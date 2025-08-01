@@ -73,7 +73,7 @@ def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: Trai
     print(f"Val: {len(val_set)}. Vocab: {model_cfg.vocab_size}.")
 
     # Initialize model and optimizer
-    model = LoopedGPT(model_cfg).to(train_cfg.device)
+    model = GPT(model_cfg).to(train_cfg.device)
     # Load the ckpt onto the same device as the model
     ckpt = torch.load(path, map_location=train_cfg.device)
 
