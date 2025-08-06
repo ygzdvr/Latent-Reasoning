@@ -10,6 +10,12 @@ import time
 
 import wandb
 
+
+# NOTE: this is a fix for issues with the parallel datagen - default sharing strategy is file_descriptor, file_system fixes that
+import torch.multiprocessing
+torch.multiprocessing.set_sharing_strategy('file_system')
+
+
 # Import from the older datagen version
 from src.datagen_parallel import AssemblyDataset, AssemblyTokenizer, PadCollate
 from src.model import GPT
