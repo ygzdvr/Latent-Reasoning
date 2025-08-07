@@ -192,22 +192,15 @@ def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
     print(f"Data: {len(dataset)} samples. Train: {len(train_set)}, Val: {len(val_set)}. Vocab: {model_cfg.vocab_size}.")
 
     # Initialize model and optimizer
-    # TODO for later if it doesn't work: use original value, and scale LR by config.n_layers / total_layers
+    effective_n_layers_for_lr = model_cfg.n_layers
     if model_cfg.model_type == 'LoopedGPT':
         assert all(p is not None for p in [model_cfg.loop_start_layer, model_cfg.loop_end_layer, model_cfg.k])
         start, end = model_cfg.loop_start_layer, model_cfg.loop_end_layer
-        if callable(model_cfg.k):
-            layer_estimation_iters = 1000
-            effective_n_layers_for_lr = layer_estimation_iters / sum([1 / (start + (end - start) * model_cfg.k() + (model_cfg.n_layers - end)) for _ in range(layer_estimation_iters)])
-        else:
-            k_val = model_cfg.k
-            effective_n_layers_for_lr = start + (end - start) * k_val + (model_cfg.n_layers - end)
         print(f"Using LoopedGPT. Original n_layers: {model_cfg.n_layers}. Effective layers for LR schedule: {effective_n_layers_for_lr}")
         model = LoopedGPT(model_cfg).to(train_cfg.device)
     elif model_cfg.model_type == 'GPT':
         print(f"Using standard GPT with {model_cfg.n_layers} layers")
         model = GPT(model_cfg).to(train_cfg.device)
-        effective_n_layers_for_lr = model_cfg.n_layers
     else:
         raise ValueError(f"Unsupported model_type: {model_cfg.model_type}")
 
@@ -304,9 +297,6 @@ def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
         
         if model_cfg.model_type == 'LoopedGPT':
             logits, loss, num_iterations = model(batch[:, :-1], labels)
-            current_lr_looped = get_lr(iter_num, train_cfg, start + (end - start) * num_iterations + (model_cfg.n_layers - end))
-            for pg in optimizer.param_groups:
-                pg['lr'] = current_lr_looped
         else:
             logits, loss = model(batch[:, :-1], labels)
 

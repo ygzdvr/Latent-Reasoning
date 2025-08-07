@@ -14,4 +14,4 @@ dataset:
 
 training:
   exp_name: "recurrent_block_L20_4-12_k16"
-  learning_rate: 0.012
+  learning_rate: 0.0012
