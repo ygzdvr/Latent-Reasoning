@@ -1,0 +1,17 @@
+imports:
+  - base.yaml
+
+model:
+  model_type: "LoopedGPT"
+  n_layers: 20
+  loop_start_layer: 4
+  loop_end_layer: 12
+  k: 16
+  adapter_init_identity: True
+
+dataset:
+  num_samples: 1000000
+
+training:
+  exp_name: "recurrent_block_L20_4-12_k16"
+  learning_rate: 0.012
