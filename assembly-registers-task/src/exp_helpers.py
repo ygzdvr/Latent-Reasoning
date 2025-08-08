@@ -12,7 +12,6 @@ import torch.optim as optim
 import wandb
 
 # Local imports - adjust these based on your actual module structure
-from src.model import GPT
 from src.configs import ModelArgs, TrainingArgs
 
 def create_experiment_directory(model_cfg: ModelArgs, train_cfg: TrainingArgs) -> str:
@@ -99,7 +98,7 @@ def launch_wandb_run(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: 
         return None
 
 
-def save_checkpoint(model: GPT, optimizer: optim.Optimizer, model_cfg: ModelArgs, 
+def save_checkpoint(model, optimizer: optim.Optimizer, model_cfg: ModelArgs, 
                    iteration: int, metrics: Dict[str, float], exp_dir: str,
                    is_best: bool = False, train_cfg: TrainingArgs = None):
     """Save model checkpoint."""
