@@ -16,3 +16,5 @@ training:
   exp_name: "recurrent_block_L20_4-12_k16"
   learning_rate: 0.0024
   warmup_iters: 400
+  lr_decay_iters: 5000
+  max_iters: 5000

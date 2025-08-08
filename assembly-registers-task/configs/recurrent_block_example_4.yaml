@@ -15,3 +15,6 @@ dataset:
 training:
   exp_name: "recurrent_block_L20_4-12_k16"
   learning_rate: 0.0012
+  warmup_iters: 200
+  lr_decay_iters: 20000
+  max_iters: 20000
