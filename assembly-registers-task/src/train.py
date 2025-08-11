@@ -11,9 +11,9 @@ import time
 import wandb
 
 
-# NOTE: this is a fix for issues with the parallel datagen - default sharing strategy is file_descriptor, file_system fixes that
-import torch.multiprocessing
-torch.multiprocessing.set_sharing_strategy('file_system')
+# NOTE: this is a fix for issues with the parallel datagen on some systems (if you run into issues related to file descriptors, uncomment the following two lines) - default sharing strategy is file_descriptor, file_system fixes that
+# import torch.multiprocessing
+# torch.multiprocessing.set_sharing_strategy('file_system')
 
 
 # Import from the older datagen version
