@@ -33,7 +33,7 @@ dataset:
 training:
   batch_size: 32
   max_iters: 5000
-  learning_rate: 0.0001
+  learning_rate: 0.0012
   weight_decay: 0.01
   beta1: 0.9
   beta2: 0.95
@@ -41,7 +41,7 @@ training:
   decay_lr: true
   warmup_iters: 200
   lr_decay_iters: 5000
-  min_lr: 0.00001
+  min_lr: 0
   log_interval: 10
   eval_interval: 250
   eval_iters: 200

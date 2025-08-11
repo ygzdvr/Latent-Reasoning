@@ -99,7 +99,7 @@ def launch_wandb_run(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: Tra
         return None
 
 
-def save_checkpoint(model: GPT, optimizer: optim.Optimizer, model_cfg: ModelArgs, 
+def save_checkpoint(model, optimizer: optim.Optimizer, model_cfg: ModelArgs, 
                    iteration: int, metrics: Dict[str, float], exp_dir: str,
                    is_best: bool = False, train_cfg: TrainingArgs = None):
     """Save model checkpoint."""
