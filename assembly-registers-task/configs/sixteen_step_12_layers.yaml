@@ -1,0 +1,11 @@
+imports:
+  - base.yaml
+
+model:
+  n_layers: 12
+
+dataset:
+  modulus: 7
+  max_exec_steps: 16
+  mode: "state_by_state"
+  enable_load: False

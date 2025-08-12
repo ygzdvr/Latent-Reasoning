@@ -5,3 +5,4 @@ __pycache__/
 experiments/
 *.pyc
 *.pkl
+.DS_Store

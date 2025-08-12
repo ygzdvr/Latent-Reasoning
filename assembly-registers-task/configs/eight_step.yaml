@@ -1,0 +1,9 @@
+imports:
+  - base.yaml
+
+dataset:
+  modulus: 7
+  max_program_len: 8
+  max_exec_steps: 8
+  mode: "state_by_state"
+  enable_load: False

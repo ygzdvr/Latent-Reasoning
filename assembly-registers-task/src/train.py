@@ -10,11 +10,19 @@ import time
 
 import wandb
 
+
+# NOTE: this is a fix for issues with the parallel datagen on some systems (if you run into issues related to file descriptors, uncomment the following two lines) - default sharing strategy is file_descriptor, file_system fixes that
+# import torch.multiprocessing
+# torch.multiprocessing.set_sharing_strategy('file_system')
+
+
 # Import from the older datagen version
-from src.datagen import AssemblyDataset, AssemblyTokenizer, PadCollate
+from src.datagen_parallel import AssemblyDataset, AssemblyTokenizer, PadCollate
 from src.model import GPT
+from src.looped_model import LoopedGPT
 from src.exp_helpers import create_experiment_directory, save_experiment_config, launch_wandb_run, save_checkpoint
-from src.configs import TrainingArgs, ModelArgs
+from src.configs import TrainingArgs, ModelArgs, DatasetArgs
+from dataclasses import asdict
 
 
 def get_lr(it: int, config: TrainingArgs, n_layers: int) -> float:
@@ -46,7 +54,7 @@ def create_loss_mask(input_ids: torch.Tensor, tokenizer: AssemblyTokenizer) -> t
 
 # this is meant to be a wrapper for the evaluate function below
 # it loads in a previously saved model from model_path
-def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs, path: str)->dict: 
+def eval_wrapper(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs, path: str)->dict: 
 
     
         # Create experiment directory
@@ -64,7 +72,9 @@ def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: Trai
 
     # Create dataset and tokenizer
     print("Creating Eval dataset...")
-    val_set = AssemblyDataset(**data_cfg)
+    dataset_params = asdict(data_cfg)
+    dataset_params.pop('extra', None)
+    val_set = AssemblyDataset(**dataset_params)
     tokenizer = val_set.tokenizer
     model_cfg.vocab_size, model_cfg.pad_token_id = val_set.vocab_size, tokenizer.pad_token_id
     pad_collate = PadCollate(pad_id=tokenizer.pad_token_id)
@@ -73,7 +83,13 @@ def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: Trai
     print(f"Val: {len(val_set)}. Vocab: {model_cfg.vocab_size}.")
 
     # Initialize model and optimizer
-    model = GPT(model_cfg).to(train_cfg.device)
+    if model_cfg.model_type == 'LoopedGPT':
+        model = LoopedGPT(model_cfg).to(train_cfg.device)
+    elif model_cfg.model_type == 'GPT':
+        model = GPT(model_cfg).to(train_cfg.device)
+    else:
+        raise ValueError(f"Unsupported model_type: {model_cfg.model_type}")
+
     # Load the ckpt onto the same device as the model
     ckpt = torch.load(path, map_location=train_cfg.device)
 
@@ -91,7 +107,7 @@ def eval_wrapper(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: Trai
 
 
 @torch.no_grad()
-def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: AssemblyTokenizer) -> Dict[str, float]:
+def evaluate(model, loader: DataLoader, config: TrainingArgs, tokenizer: AssemblyTokenizer) -> Dict[str, float]:
     model.eval()
     losses = []
     total_tokens = 0
@@ -106,7 +122,13 @@ def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: As
             break
         batch = batch.to(config.device)
         labels = create_loss_mask(batch, tokenizer)
-        logits, loss = model(batch[:, :-1], labels)
+
+        # TODO: add configurability for non-constant iterations/custom iteration count at eval time
+        outputs = model(batch[:, :-1], labels)
+        if len(outputs) == 3:
+            logits, loss, _ = outputs
+        else:
+            logits, loss = outputs
 
         # Calculate token accuracy
         predictions = torch.argmax(logits, dim=-1)
@@ -136,7 +158,7 @@ def evaluate(model: GPT, loader: DataLoader, config: TrainingArgs, tokenizer: As
     return metrics
 
 
-def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArgs):
+def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
     """Enhanced training function with experiment management."""
     
     # Create experiment directory
@@ -149,12 +171,14 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
     wandb_run_name = launch_wandb_run(model_cfg, data_cfg, train_cfg, exp_dir)
 
     # Set seeds
-    random.seed(train_cfg.seed)
-    torch.manual_seed(train_cfg.seed)
+    random.seed(data_cfg.seed)
+    torch.manual_seed(data_cfg.seed)
 
     # Create dataset and tokenizer
     print("Creating dataset...")
-    dataset = AssemblyDataset(**data_cfg)
+    dataset_params = asdict(data_cfg)
+    dataset_params.pop('extra', None)
+    dataset = AssemblyDataset(**dataset_params)
     tokenizer = dataset.tokenizer
     model_cfg.vocab_size, model_cfg.pad_token_id = dataset.vocab_size, tokenizer.pad_token_id
 
@@ -168,10 +192,21 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
     print(f"Data: {len(dataset)} samples. Train: {len(train_set)}, Val: {len(val_set)}. Vocab: {model_cfg.vocab_size}.")
 
     # Initialize model and optimizer
-    model = GPT(model_cfg).to(train_cfg.device)
+    effective_n_layers_for_lr = model_cfg.n_layers
+    if model_cfg.model_type == 'LoopedGPT':
+        assert all(p is not None for p in [model_cfg.loop_start_layer, model_cfg.loop_end_layer, model_cfg.k])
+        start, end = model_cfg.loop_start_layer, model_cfg.loop_end_layer
+        print(f"Using LoopedGPT. Original n_layers: {model_cfg.n_layers}. Effective layers for LR schedule: {effective_n_layers_for_lr}")
+        model = LoopedGPT(model_cfg).to(train_cfg.device)
+    elif model_cfg.model_type == 'GPT':
+        print(f"Using standard GPT with {model_cfg.n_layers} layers")
+        model = GPT(model_cfg).to(train_cfg.device)
+    else:
+        raise ValueError(f"Unsupported model_type: {model_cfg.model_type}")
+
     optimizer = optim.AdamW(
         model.parameters(), 
-        lr=train_cfg.learning_rate / model_cfg.n_layers, 
+        lr=train_cfg.learning_rate / effective_n_layers_for_lr,
         weight_decay=train_cfg.weight_decay, 
         betas=(train_cfg.beta1, train_cfg.beta2)
     )
@@ -198,9 +233,9 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
     
     while iter_num < train_cfg.max_iters:
         # Update learning rate
-        current_lr = get_lr(iter_num, train_cfg, model_cfg.n_layers)
+        current_lr_mean = get_lr(iter_num, train_cfg, effective_n_layers_for_lr)
         for pg in optimizer.param_groups:
-            pg['lr'] = current_lr
+            pg['lr'] = current_lr_mean
 
         # Evaluation
         if iter_num > 0 and iter_num % train_cfg.eval_interval == 0:
@@ -212,13 +247,13 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
                   f"Val PPL: {val_metrics['val_perplexity']:.2f} | "
                   f"Val token Acc: {val_metrics['val_token_accuracy']:.3f} | "
                   f"Val sequence Acc: {val_metrics['val_sequence_accuracy']:.3f} | "
-                  f"LR: {current_lr:.2e}")
+                  f"LR_mean: {current_lr_mean:.2e}")
             
             # WandB logging
             if train_cfg.use_wandb and wandb_run_name:
                 log_dict = {
                     "iteration": iter_num,
-                    "learning_rate": current_lr,
+                    "learning_rate": current_lr_mean,
                     **val_metrics
                 }
                 
@@ -250,6 +285,7 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
         try:
             batch = next(data_iter)
         except StopIteration:
+            print('Starting a new epoch.')
             data_iter = iter(train_loader)
             batch = next(data_iter)
 
@@ -258,7 +294,12 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
         
         # Forward pass
         optimizer.zero_grad(set_to_none=True)
-        logits, loss = model(batch[:, :-1], labels)
+        
+        if model_cfg.model_type == 'LoopedGPT':
+            logits, loss, num_iterations = model(batch[:, :-1], labels)
+        else:
+            logits, loss = model(batch[:, :-1], labels)
+
         
         # Calculate training accuracy
         train_accuracy = 0.0
@@ -288,7 +329,7 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
             elapsed_time = time.time() - start_time
             print(f"Iter {iter_num:6d} | Train Loss: {loss.item():.4f} | "
                   f"Train Acc: {train_accuracy:.3f} | "
-                  f"LR: {current_lr:.2e} | "
+                  f"LR: {current_lr_mean:.2e} | "
                   f"Elapsed: {elapsed_time:.2f}s")
             
             # Real-time WandB logging for training metrics
@@ -297,7 +338,7 @@ def train(model_cfg: ModelArgs, data_cfg: Dict[str, Any], train_cfg: TrainingArg
                     "iteration": iter_num,
                     "train_loss_step": loss.item(),
                     "train_accuracy_step": train_accuracy,
-                    "learning_rate": current_lr,
+                    "learning_rate": current_lr_mean,
                     "grad_norm": grad_norm,
                     "elapsed_time": elapsed_time
                 })

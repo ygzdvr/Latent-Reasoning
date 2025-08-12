@@ -1,25 +1,51 @@
 from dataclasses import dataclass, field
-from typing import Optional, List
+from typing import Optional, List, Any, Dict, Union, Callable
 import torch
 
 @dataclass
 class ModelArgs:
-    block_size: int = 2048
-    n_positions: int = 2048 
+
+    model_type: str = "GPT" # can be GPT or LoopedGPT
+
+    # generic parameters
     vocab_size: int = -1
     d_model: int = 768
     n_heads: int = 12
     n_layers: int = 12
     max_len: int = 256
-    rope_base: float = 1000.0 # or 10000.0
+    rope_base: float = 1000.0
     dropout_rate: float = 0.0
     pad_token_id: int = -1
-    #UT args
-    max_loops: int = 8
-    min_loops: int = 1  
-    fixed_loops: int = 4
-    use_input_injection: bool = False
+
+    # parameters for the looped model
+    loop_start_layer: Optional[int] = None
+    loop_end_layer: Optional[int] = None
+    k: Optional[Union[int, Callable[[], int]]] = None
+    adapter_init_identity: bool = False
     
+    # Allow for additional, arbitrary arguments
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+@dataclass
+class DatasetArgs:
+    num_registers: int = 4
+    modulus: int = 16
+    max_program_len: int = 16
+    max_exec_steps: int = 20
+    num_samples: int = 1000000
+    max_loops: int = 0
+    max_nesting_depth: int = 0
+    mode: str = "direct_to_final"
+    include_initial_state: bool = True
+    enable_add_sub: bool = True
+    enable_cp: bool = True
+    enable_load: bool = True
+    enable_loops: bool = False
+    seed: int = 42
+
+    # Allow for additional, arbitrary arguments
+    extra: Dict[str, Any] = field(default_factory=dict)
+
 @dataclass
 class TrainingArgs:
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
@@ -37,8 +63,7 @@ class TrainingArgs:
     log_interval: int = 50
     eval_interval: int = 500
     eval_iters: int = 100
-    seed: int = 42
-    train_split: float = 0.8
+    train_split: float = 0.9
     
     # WandB specific arguments
     use_wandb: bool = False
@@ -54,3 +79,6 @@ class TrainingArgs:
     save_every: int = 1000  # Save checkpoint every N iterations
     keep_last_n_checkpoints: int = 5  # Keep only last N checkpoints
     save_path: Optional[str] = None
+    
+    # Allow for additional, arbitrary arguments
+    extra: Dict[str, Any] = field(default_factory=dict)

@@ -1,0 +1,10 @@
+# This is an example experiment configuration file.
+# It inherits all the settings from base.yaml and overrides only the parameters that are specific to this experiment.
+
+# Inherit from the base configuration
+imports:
+  - base.yaml
+
+# Override the parameters for this experiment
+dataset:
+  max_program_len: 8 
