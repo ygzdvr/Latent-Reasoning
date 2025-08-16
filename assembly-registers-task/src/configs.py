@@ -64,7 +64,8 @@ class TrainingArgs:
     eval_interval: int = 500
     eval_iters: int = 100
     train_split: float = 0.9
-    
+    lr_mode: str = "constant"
+
     # WandB specific arguments
     use_wandb: bool = False
     wandb_project: str = "assembly-gpt"

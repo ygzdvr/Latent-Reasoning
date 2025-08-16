@@ -3,18 +3,21 @@ imports:
 
 model:
   model_type: "LoopedGPT"
-  n_layers: 20
-  loop_start_layer: 4
-  loop_end_layer: 12
-  k: 1
+  n_layers: 12
+  loop_start_layer: 1
+  loop_end_layer: 10
+  k: 16
   adapter_init_identity: True
 
 dataset:
   num_samples: 10000000
+  max_program_len: 32
+  max_exec_steps: 512
+
 
 training:
   exp_name: "recurrent_block_L20_4-12_k16"
-  learning_rate: 0.0024
-  warmup_iters: 400
-  lr_decay_iters: 200000
+  learning_rate: 0.0004
+  warmup_iters: 4000
   max_iters: 200000
+  lr_mode: "warmup"

@@ -40,17 +40,20 @@ def main(args):
     model_config_dict = config.get('model', {})
     dataset_config_dict = config.get('dataset', {})
     training_config_dict = config.get('training', {})
-    
+    print(training_config_dict)
     # Add command-line arguments to the training config
     for arg, value in vars(args).items():
         if value is not None and arg != 'config':
+            # Don't override config with False values from store_true actions
+            if isinstance(value, bool) and not value:
+                continue
             training_config_dict[arg] = value
 
     # Create dataclass instances
     model_args = ModelArgs(**model_config_dict)
     dataset_args = DatasetArgs(**dataset_config_dict)
     training_args = TrainingArgs(**training_config_dict)
-
+    print(training_args)
     # Set up experiment name and directory
     if training_args.exp_name is None:
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -60,6 +63,7 @@ def main(args):
         training_args.save_path = os.path.join(training_args.base_exp_dir, training_args.exp_name)
     
     print(f"Running with configuration from: {args.config}")
+    print(args.config)
     if training_args.use_wandb:
         print(f"WandB logging enabled. Project: {training_args.wandb_project}")
     

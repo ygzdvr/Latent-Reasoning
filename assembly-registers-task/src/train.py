@@ -17,7 +17,7 @@ import wandb
 
 
 # Import from the older datagen version
-from src.datagen_parallel import AssemblyDataset, AssemblyTokenizer, PadCollate
+from src.datagen import AssemblyDataset, AssemblyTokenizer, PadCollate
 from src.model import GPT
 from src.looped_model import LoopedGPT
 from src.exp_helpers import create_experiment_directory, save_experiment_config, launch_wandb_run, save_checkpoint
@@ -25,16 +25,47 @@ from src.configs import TrainingArgs, ModelArgs, DatasetArgs
 from dataclasses import asdict
 
 
-def get_lr(it: int, config: TrainingArgs, n_layers: int) -> float:
-    config_learning_rate = config.learning_rate / n_layers
-    config_min_lr = config.min_lr / n_layers
-    if it < config.warmup_iters:
-        return config_learning_rate * it / config.warmup_iters
-    if it > config.lr_decay_iters:
-        return config_min_lr
-    decay_ratio = (it - config.warmup_iters) / (config.lr_decay_iters - config.warmup_iters)
-    assert 0 <= decay_ratio <= 1
-    return config_min_lr + 0.5 * (1.0 + math.cos(math.pi * decay_ratio)) * (config_learning_rate - config_min_lr)
+def get_lr(it: int, config: TrainingArgs) -> float:
+    """
+    Learning rate scheduler with explicit mode control.
+    
+    Args:
+        it: Current iteration
+        config: TrainingArgs 
+        lr_mode: One of ["constant", "warmup", "decay", "warmup_decay"]
+    """
+    base_lr = config.learning_rate
+    min_lr = config.min_lr
+    lr_mode = config.lr_mode
+
+    if lr_mode == "constant":
+        return base_lr
+    
+    elif lr_mode == "warmup":
+        if it < config.warmup_iters:
+            return base_lr * it / config.warmup_iters
+        return base_lr
+    
+    elif lr_mode == "decay":
+        if it > config.lr_decay_iters:
+            return min_lr
+        decay_ratio = it / config.lr_decay_iters
+        return min_lr + 0.5 * (1.0 + math.cos(math.pi * decay_ratio)) * (base_lr - min_lr)
+    
+    elif lr_mode == "warmup_decay":
+        # Warmup phase
+        if it < config.warmup_iters:
+            return base_lr * it / config.warmup_iters
+        # Decay phase
+        if it > config.lr_decay_iters:
+            return min_lr
+        # Cosine decay between warmup and decay
+        decay_ratio = (it - config.warmup_iters) / (config.lr_decay_iters - config.warmup_iters)
+        assert 0 <= decay_ratio <= 1
+        return min_lr + 0.5 * (1.0 + math.cos(math.pi * decay_ratio)) * (base_lr - min_lr)
+    
+    else:
+        raise ValueError(f"Unknown lr_mode: {lr_mode}. Use 'constant', 'warmup', 'decay', or 'warmup_decay'")
 
 
 def create_loss_mask(input_ids: torch.Tensor, tokenizer: AssemblyTokenizer) -> torch.Tensor:
@@ -56,7 +87,6 @@ def create_loss_mask(input_ids: torch.Tensor, tokenizer: AssemblyTokenizer) -> t
 # it loads in a previously saved model from model_path
 def eval_wrapper(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs, path: str)->dict: 
 
-    
         # Create experiment directory
     exp_dir = create_experiment_directory(model_cfg, train_cfg)
     
@@ -233,9 +263,10 @@ def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
     
     while iter_num < train_cfg.max_iters:
         # Update learning rate
-        current_lr_mean = get_lr(iter_num, train_cfg, effective_n_layers_for_lr)
+        current_lr = get_lr(iter_num, train_cfg)  # or your desired mode
+
         for pg in optimizer.param_groups:
-            pg['lr'] = current_lr_mean
+            pg['lr'] = current_lr
 
         # Evaluation
         if iter_num > 0 and iter_num % train_cfg.eval_interval == 0:
@@ -247,13 +278,13 @@ def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
                   f"Val PPL: {val_metrics['val_perplexity']:.2f} | "
                   f"Val token Acc: {val_metrics['val_token_accuracy']:.3f} | "
                   f"Val sequence Acc: {val_metrics['val_sequence_accuracy']:.3f} | "
-                  f"LR_mean: {current_lr_mean:.2e}")
+                  f"LR: {current_lr:.2e}")
             
             # WandB logging
             if train_cfg.use_wandb and wandb_run_name:
                 log_dict = {
                     "iteration": iter_num,
-                    "learning_rate": current_lr_mean,
+                    "learning_rate": current_lr,
                     **val_metrics
                 }
                 
@@ -329,7 +360,7 @@ def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
             elapsed_time = time.time() - start_time
             print(f"Iter {iter_num:6d} | Train Loss: {loss.item():.4f} | "
                   f"Train Acc: {train_accuracy:.3f} | "
-                  f"LR: {current_lr_mean:.2e} | "
+                  f"LR: {current_lr:.2e} | "
                   f"Elapsed: {elapsed_time:.2f}s")
             
             # Real-time WandB logging for training metrics
@@ -338,7 +369,7 @@ def train(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: TrainingArgs):
                     "iteration": iter_num,
                     "train_loss_step": loss.item(),
                     "train_accuracy_step": train_accuracy,
-                    "learning_rate": current_lr_mean,
+                    "learning_rate": current_lr,
                     "grad_norm": grad_norm,
                     "elapsed_time": elapsed_time
                 })
