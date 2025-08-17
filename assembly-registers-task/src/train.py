@@ -97,8 +97,8 @@ def eval_wrapper(model_cfg: ModelArgs, data_cfg: DatasetArgs, train_cfg: Trainin
     wandb_run_name = launch_wandb_run(model_cfg, data_cfg, train_cfg, exp_dir)
 
     # Set seeds
-    random.seed(train_cfg.seed)
-    torch.manual_seed(train_cfg.seed)
+    random.seed(data_cfg.seed)
+    torch.manual_seed(data_cfg.seed)
 
     # Create dataset and tokenizer
     print("Creating Eval dataset...")
