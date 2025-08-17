@@ -323,6 +323,7 @@ class DataGenerator:
         enable_cp: bool = False,
         enable_load: bool = False,
         enable_loops: bool = False
+        fixed_length: bool = False
     ):
         """
         Initializes the DataGenerator.
@@ -341,10 +342,12 @@ class DataGenerator:
             enable_cp (bool): Enables the CP instruction.
             enable_load (bool): Enables the LOAD instruction.
             enable_loops (bool): Enables the LOOP_START and LOOP_END instructions.
+            fixed_length (bool): Enables fixed lengths for validation
         """
         self.num_registers = num_registers
         self.modulus = modulus
         self.max_program_len = max_program_len
+        self.fixed_length = fixed_length
         self.enable_loops = enable_loops
         self.max_loops = min(max_loops, max_program_len // 2) if self.enable_loops and max_loops is not None else 0
         self.rng = random.Random(seed)
@@ -413,7 +416,12 @@ class DataGenerator:
 
     def _generate_program(self, max_depth: int) -> List[Tuple]:
         """Generates a complete random assembly program."""
-        prog_len = self.rng.randint(1, self.max_program_len)
+        
+        if self.fixed_length:
+            prog_len = self.max_program_len
+        else:
+            prog_len = self.rng.randint(1, self.max_program_len)
+            
         possible_k = min(self.max_loops, prog_len // 2)
         if possible_k > 0:
             p = self.loop_dist_p
