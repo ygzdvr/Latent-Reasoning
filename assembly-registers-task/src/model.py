@@ -12,29 +12,38 @@ def norm(x: torch.Tensor) -> torch.Tensor:
 class RoPE(nn.Module):
     def __init__(self, d_head: int, rope_base: float, max_len: int):
         super().__init__()
-        assert d_head % 4 == 0, "d_head must be divisible by 4 for this specific RoPE implementation"
+        assert d_head % 2 == 0, "d_head must be divisible by 2 for RoPE"
         self.d_head = d_head
-        self.d_head_half = d_head // 2
-        inv_freq_part1 = rope_base ** (-torch.arange(0, d_head // 4, dtype=torch.float32) / (d_head // 4))
-        inv_freq_part2 = torch.zeros(d_head // 4, dtype=torch.float32)
-        inv_freq = torch.cat((inv_freq_part1, inv_freq_part2), dim=0)
+        
+        # Create frequencies for half the dimensions
+        inv_freq = 1.0 / (rope_base ** (torch.arange(0, d_head, 2, dtype=torch.float32) / d_head))
+        
         t = torch.arange(max_len, dtype=torch.float32)
-        freqs = torch.einsum('i, j -> i j', t, inv_freq)
-        rope_cos = torch.cos(freqs)
-        rope_sin = torch.sin(freqs)
-        self.register_buffer('rope_cos', rope_cos.unsqueeze(0).unsqueeze(0), persistent=False)
-        self.register_buffer('rope_sin', rope_sin.unsqueeze(0).unsqueeze(0), persistent=False)
+        freqs = torch.einsum('i,j->ij', t, inv_freq)  # [max_len, d_head//2]
+        
+        # Precompute cos and sin
+        self.register_buffer('cos', freqs.cos().unsqueeze(0).unsqueeze(0), persistent=False)
+        self.register_buffer('sin', freqs.sin().unsqueeze(0).unsqueeze(0), persistent=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        B, n_heads, T_curr, d_head_val = x.size()
-        assert d_head_val == self.d_head, "Head dimension mismatch in RoPE"
-        x1 = x[..., :self.d_head_half]
-        x2 = x[..., self.d_head_half:]
-        cos = self.rope_cos[:, :, :T_curr, :]
-        sin = self.rope_sin[:, :, :T_curr, :]
-        y1 = cos * x1 - sin * x2
-        y2 = sin * x1 + cos * x2
-        return torch.cat((y1, y2), dim=-1).type_as(x)
+        B, n_heads, T, d = x.shape
+        
+        # Split into two halves for rotation
+        x1 = x[..., :d//2]
+        x2 = x[..., d//2:]
+        
+        # Get cos and sin for current sequence length
+        cos = self.cos[:, :, :T, :]
+        sin = self.sin[:, :, :T, :]
+        
+        # Apply rotation: (x1 + ix2) * (cos + i*sin)
+        # Real part: x1*cos - x2*sin
+        # Imaginary part: x1*sin + x2*cos
+        y1 = x1 * cos - x2 * sin
+        y2 = x1 * sin + x2 * cos
+        
+        # Concatenate back
+        return torch.cat([y1, y2], dim=-1).type_as(x)
 
 
 class Attention(nn.Module):
