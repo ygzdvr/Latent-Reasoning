@@ -66,19 +66,7 @@ def main(args):
     print(args.config)
     if training_args.use_wandb:
         print(f"WandB logging enabled. Project: {training_args.wandb_project}")
-    
-    # Check GPU availability and print device info
-    if torch.cuda.is_available():
-        print(f"CUDA available: {torch.cuda.device_count()} GPU(s)")
-        training_args.device = "cuda"
-        for i in range(torch.cuda.device_count()):
-            print(f"  GPU {i}: {torch.cuda.get_device_name(i)}")
-    elif torch.backends.mps.is_available():
-        print("MPS available. Using MPS.")
-        training_args.device = "mps"
-    else:
-        print("CUDA and MPS not available, will use CPU")
-        training_args.device = "cpu"
+
     print(f"Using device: {training_args.device}")
 
     # Start training
