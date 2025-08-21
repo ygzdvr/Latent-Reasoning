@@ -322,7 +322,7 @@ class DataGenerator:
         enable_add_sub: bool = False,
         enable_cp: bool = False,
         enable_load: bool = False,
-        enable_loops: bool = False
+        enable_loops: bool = False,
         fixed_length: bool = False
     ):
         """
