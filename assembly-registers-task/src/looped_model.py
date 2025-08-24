@@ -34,13 +34,17 @@ class LoopedBlock(nn.Module):
         static_input = hidden_states
         dynamic_input = hidden_states
         num_iterations = self.k() if callable(self.k) else self.k
-        for _ in range(num_iterations):
-            adapter_output = self.adapter(static_input, dynamic_input)
-            current_hidden_state = adapter_output
+        if num_iterations == 0 or num_iterations == 1:
             for layer in self.layers_to_loop:
-                current_hidden_state = layer(current_hidden_state)
-            dynamic_input = current_hidden_state
-        return dynamic_input, num_iterations
+                hidden_states = layer(hidden_states)
+        else:
+            for _ in range(num_iterations):
+                adapter_output = self.adapter(static_input, dynamic_input)
+                current_hidden_state = adapter_output
+                for layer in self.layers_to_loop:
+                    current_hidden_state = layer(current_hidden_state)
+                dynamic_input = current_hidden_state
+        return hidden_states, num_iterations
 
 class LoopedGPT(nn.Module):
     def __init__(self, config: ModelArgs):
