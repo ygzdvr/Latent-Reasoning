@@ -631,6 +631,7 @@ class AssemblyDataset(Dataset):
         enable_cp: bool = False,
         enable_load: bool = False,
         enable_loops: bool = False,
+        fixed_length: bool = False,
     ):
         """
         Initializes the AssemblyDataset.
@@ -670,6 +671,7 @@ class AssemblyDataset(Dataset):
             enable_cp=enable_cp,
             enable_load=enable_load,
             enable_loops=enable_loops,
+            fixed_length=fixed_length,
         )
         self.max_exec_steps = max_exec_steps
         self.mode = mode
