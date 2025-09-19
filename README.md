@@ -4,16 +4,21 @@ Experiments for latent reasoning and looped transformers
 ## Project Structure
 
 ```
-├── model/                          # Shared model components
-│   ├── model.py                    # Generic transformer implementation  
+├── model/                         # Shared model components
+│   ├── base_model.py              # Generic transformer implementation  
 │   ├── looped_model.py            # Looped transformer variants
-├── scripts/                        # SLURM and execution scripts
+│   ├── configs.py                 # Model specific configurations
+│   └── utils.py                   # Utils for models
+├── scripts/                       # SLURM and execution scripts
 │   └── run_assembly.slurm         # SLURM script for assembly task
-├── tasks/                          # Task-specific implementations
-│   └── assembly-registers-task/    # Assembly language simulation task
+├── tasks/                         # Task-specific implementations
+│   ├── assembly-registers-task/   # Assembly language simulation task
+│   │   ├── src/                   # Task-specific code
+│   │   ├── configs/               # Configuration files
+│   │   └── run.py                 # Task entry point
+│   └── state-tracking-task/       # A5 state tracking task
 │       ├── src/                   # Task-specific code
 │       ├── configs/               # Configuration files
-│       ├── utils.py/              # Util functions
 │       └── run.py                 # Task entry point
 └── train.py                       # Main training dispatcher
 ```
@@ -38,7 +43,7 @@ python train.py --task assembly-registers-task --config tasks/assembly-registers
 
 ### SLURM/HPC Training
 
-For Princeton HPC or similar SLURM environments:
+For HPC or similar SLURM environments:
 
 ```bash
 # Basic SLURM job with default config
