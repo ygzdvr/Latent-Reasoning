@@ -47,14 +47,14 @@ training:
   eval_iters: 200
   train_split: 0.9
   
-  use_wandb: true
+  use_wandb: false
   wandb_project: "assembly-gpt"
   wandb_entity: null
   wandb_run_name: null
   wandb_tags: []
   wandb_notes: null
   
-  base_exp_dir: "/user/jalal.naghiyev/u13581/disk_space/looped_exp"
+  base_exp_dir: "./experiments"
   exp_name: null  # Will be auto-generated if None
   save_every: 1000  # Save checkpoint every N iterations
   keep_last_n_checkpoints: 5  # Keep only last N checkpoints

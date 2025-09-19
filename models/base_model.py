@@ -1,13 +1,15 @@
+############################################################################
+# Base model architecture
+############################################################################
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typing import Optional
 import einops
 
-from src.configs import ModelArgs
-
-def norm(x: torch.Tensor) -> torch.Tensor:
-    return F.rms_norm(x, x.shape[-1:], eps=1e-6).type_as(x)
+from .configs import ModelArgs
+from .utils import norm
 
 class RoPE(nn.Module):
     def __init__(self, d_head: int, rope_base: float, max_len: int):

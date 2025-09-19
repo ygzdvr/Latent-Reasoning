@@ -1,10 +1,15 @@
+############################################################################
+# Looped model architecture
+############################################################################
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typing import Optional, Union, Callable
 
-from src.model import Block, norm
-from src.configs import ModelArgs
+from .base_model import Block
+from .utils import norm
+from .configs import ModelArgs
 
 class Adapter(nn.Module):
     def __init__(self, hidden_dim: int, init_identity: bool = False):

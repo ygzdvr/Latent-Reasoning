@@ -1,3 +1,7 @@
+############################################################################
+# Parallel data generation for the assembly language
+############################################################################
+
 import argparse
 import math
 import random

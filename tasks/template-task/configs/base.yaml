@@ -1,0 +1,56 @@
+# Base configuration for template task
+# Override these parameters in experiment-specific configuration files
+
+# Model configuration
+model:
+  d_model: 512
+  n_heads: 8
+  n_layers: 6
+  max_len: 256
+  rope_base: 10000.0
+  dropout_rate: 0.1
+  pad_token_id: -1
+  
+  # Looped model parameters (set to null for standard GPT)
+  k: null                    # Number of loop iterations
+  loop_start_layer: null     # Start layer for looping
+  loop_end_layer: null       # End layer for looping
+  adapter_init_identity: false  # Initialize adapter as identity
+
+# Dataset configuration
+dataset:
+  num_samples: 100000
+  train_split: 0.9
+  sequence_length: 64
+  vocab_size: 1000
+  seed: 42
+
+# Training configuration
+training:
+  batch_size: 32
+  max_iters: 5000
+  learning_rate: 0.001
+  weight_decay: 0.01
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  decay_lr: true
+  warmup_iters: 500
+  lr_decay_iters: 4500
+  min_lr: 0.0001
+  log_interval: 50
+  eval_interval: 500
+  eval_iters: 100
+  
+  use_wandb: false
+  wandb_project: "template-task"
+  wandb_entity: null
+  wandb_run_name: null
+  wandb_tags: []
+  wandb_notes: null
+  
+  base_exp_dir: "./experiments"
+  exp_name: null  # Will be auto-generated if None
+  save_every: 1000  # Save checkpoint every N iterations
+  keep_last_n_checkpoints: 3  # Keep only last N checkpoints
+  save_path: null

@@ -1,0 +1,19 @@
+# Example configuration for looped transformer
+# Inherits from base.yaml and overrides looped model parameters
+
+imports:
+  - base.yaml
+
+# Override model to use looped architecture
+model:
+  n_layers: 8
+  k: 3                      # Loop 3 times
+  loop_start_layer: 2       # Start looping from layer 2
+  loop_end_layer: 6         # Loop layers 2-5 (end is exclusive)
+  adapter_init_identity: true  # Initialize adapter as identity
+
+# Adjust training for looped model
+training:
+  max_iters: 10000
+  eval_interval: 1000
+  wandb_project: "template-task-looped"

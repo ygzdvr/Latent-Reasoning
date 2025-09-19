@@ -1,5 +1,10 @@
+############################################################################
+# Utility functions for the assembly language
+############################################################################
+
 import os
 import json
+import sys
 from datetime import datetime
 from dataclasses import asdict
 from typing import Dict, Any, Optional
@@ -11,9 +16,14 @@ import torch.optim as optim
 # Third-party imports
 import wandb
 
-# Local imports - adjust these based on your actual module structure
-from src.model import GPT
-from src.configs import ModelArgs, TrainingArgs, DatasetArgs
+# Add the root directory to sys.path to enable absolute imports
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+
+# Import from models directory
+from models.base_model import GPT
+from models.configs import ModelArgs
+from src.configs import TrainingArgs, DatasetArgs
+
 
 def create_experiment_directory(model_cfg: ModelArgs, train_cfg: TrainingArgs) -> str:
     """

@@ -1,12 +1,21 @@
+############################################################################
+# Run the assembly language task
+############################################################################
+
 import argparse
 import yaml
 import os
+import sys
 from datetime import datetime
 
 import torch
 
+# Add root directory to sys.path for absolute imports
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
+
 from src.train import train
-from src.configs import ModelArgs, DatasetArgs, TrainingArgs
+from src.configs import DatasetArgs, TrainingArgs
+from models.configs import ModelArgs
 
 def load_config(config_path):
     with open(config_path, 'r') as file:

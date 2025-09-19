@@ -6,3 +6,6 @@ experiments/
 *.pyc
 *.pkl
 .DS_Store
+.venv/
+CLAUDE.md
+logs/
