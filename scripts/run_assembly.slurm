@@ -53,10 +53,11 @@ source .venv/bin/activate
 uv sync --all-extras
 
 # Set default config if not provided
-CONFIG_FILE=${CONFIG_FILE:-"tasks/assembly-registers-task/configs/arithmetic_copy_load_8.yaml"}
+CONFIG_FILE=${CONFIG_FILE:-"tasks/assembly-registers-task/configs/recurrent_block_example_10x_1_loop.yaml"}
 
 echo "Running assembly-registers-task with config: $CONFIG_FILE"
 echo "Additional arguments: $@"
+echo "Note: For state-tracking tasks, use scripts/run_state_tracking.slurm"
 
 echo "========================================================="
 echo "Starting Assembly Transformers Task Training..."

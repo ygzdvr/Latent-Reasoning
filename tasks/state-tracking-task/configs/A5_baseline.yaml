@@ -1,0 +1,26 @@
+imports:
+  - base.yaml
+
+model:
+  d_model: 256
+  n_heads: 8
+  n_layers: 24  # More layers to match looped model capacity
+  dropout_rate: 0.1
+
+dataset:
+  group: "A5"
+  k: 8
+  max_samples: 50000
+  train_size: 0.9
+  strict_len: false
+
+training:
+  exp_name: "A5_baseline_state_tracking_k8_24layers"
+  epochs: 200
+  batch_size: 32
+  lr: 0.0005
+  warmup_steps: 300
+  scheduler_type: "cosine"
+  min_lr_ratio: 0.05
+  gradient_clip: 1.0
+  project_name: "a5_state_tracking"

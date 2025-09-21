@@ -621,7 +621,7 @@ class AssemblyDataset(Dataset):
         self,
         num_registers: int,
         modulus: int,
-        max_program_len: int = 15,
+        max_program_len: int = 32,
         max_loops: Optional[int] = None,
         max_nesting_depth: int = 5,
         num_samples: int = 10000,

@@ -1,53 +1,47 @@
 
 import logging
-from collections.abc import Callable
-from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from pprint import pformat
 from random import randint
+from typing import Union, Optional
 
 import fire
 import humanize
-import polars as pl
-import pyrootutils
 import torch
 import torch.nn.functional as F
 from accelerate import Accelerator
 from accelerate.logging import get_logger
 from accelerate.utils import set_seed
-from datasets import concatenate_datasets, load_dataset
 from dotenv import load_dotenv
-from ordered_set import OrderedSet
-from sfirah.metrics import (
+# Replace sfirah imports with local utils
+from .utils import (
     ce_loss,
-    detach_and_pad,
     reduce_metrics,
     sequence_accuracy,
     token_accuracy,
 )
-from sfirah.mlp import MLPSequenceClassifier
-from sfirah.rnn import (
-    GRUSequenceClassifier,
-    GRUTokenClassifier,
-    LSTMSequenceClassifier,
-    LSTMTokenClassifier,
-    SRNSequenceClassifier,
-    SRNTokenClassifier,
-)
-from sfirah.s4 import S4TokenClassifier
-from sfirah.ids4 import IDS4TokenClassifier
-from sfirah.transformers import EncoderSequenceClassifier, EncoderTokenClassifier
-from looped_model import LoopedGPT
-from tokenizers import Tokenizer
-from tokenizers.models import WordLevel
-from tokenizers.pre_tokenizers import WhitespaceSplit
-from tokenizers.processors import TemplateProcessing
-from torch import Tensor, optim
-from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
+# Commenting out sfirah model imports since we only use LoopedGPT
+# from sfirah.mlp import MLPSequenceClassifier
+# from sfirah.rnn import (
+#     GRUSequenceClassifier,
+#     GRUTokenClassifier,
+#     LSTMSequenceClassifier,
+#     LSTMTokenClassifier,
+#     SRNSequenceClassifier,
+#     SRNTokenClassifier,
+# )
+# from sfirah.s4 import S4TokenClassifier
+# from sfirah.ids4 import IDS4TokenClassifier
+# from sfirah.transformers import EncoderSequenceClassifier, EncoderTokenClassifier
+from models.looped_model import LoopedGPT
+from torch import optim
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
-from transformers import PreTrainedTokenizerFast
+
+from .datagen import get_dataset
+from .utils import pad_collate, compute_metrics, create_scheduler
+from .configs import ModelArgs, DatasetArgs, TrainingArgs
 
 logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
@@ -56,285 +50,23 @@ logging.basicConfig(
 )
 log = get_logger(__name__)
 
-try:
-    from sfirah.ssm import MambaTokenClassifier
-except ModuleNotFoundError:
-    print("You must install `sfirah[ssm]` to use state-space models.")
-except ImportError:
-    print("Lol good luck fam~")
-
-PROJECT_ROOT = path = pyrootutils.find_root(
-    search_from=__file__, indicator=".project-root"
-)
+# Commenting out sfirah ssm imports - not needed for LoopedGPT
+# try:
+#     from sfirah.ssm import MambaTokenClassifier
+# except ModuleNotFoundError:
+#     print("You must install `sfirah[ssm]` to use state-space models.")
+# except ImportError:
+#     print("Lol good luck fam~")
 
 load_dotenv()
 
 
-class SpecialTokens(StrEnum):
-    """Special tokens for tokenizer."""
-
-    PAD = "[PAD]"
-    BOS = "[BOS]"
-    UNK = "[UNK]"
-    EOS = "[EOS]"
-    SEP = "[SEP]"
-    CLS = "[CLS]"
-    MASK = "[MASK]"
-
-    @classmethod
-    def values(cls):
-        """Return a list of the string values of each special token."""
-        return list(map(lambda c: c.value, cls))
-
-    @property
-    def index(self):
-        """Return the index of the token in the vocabulary.
-
-        Used to get the index of the PAD token when directly modifying tensors.
-        """
-        return SpecialTokens.values().index(self.value)
-
-
-def pad_collate(
-    samples: list[dict[str, Tensor]], pad_token_id: int
-) -> dict[str, Tensor]:
-    """Collate function for DataLoader.
-
-    Performs channel-wise padding of the inputs and targets.
-    """
-    # Only pad `labels` if len(labels) > 1,
-    channels_to_pad = ["input_ids"]
-    if samples[0]["labels"].dim() > 0:
-        channels_to_pad.append("labels")
-
-    max_lens = {}
-    for c in channels_to_pad:
-        max_lens[c] = max([s[c].shape[0] for s in samples])
-
-    for s in samples:
-        for c in channels_to_pad:
-            if max_lens[c] > s[c].shape[0]:
-                s[c] = F.pad(s[c], (0, max_lens[c] - s[c].shape[0]), value=pad_token_id)
-
-    collated = {
-        "input_ids": torch.stack([s["input_ids"] for s in samples]),
-        "labels": torch.stack([s["labels"] for s in samples]),
-    }
-
-    return collated
-
-
-def tokenize(
-    example: dict[str, Tensor],
-    tokenizer: PreTrainedTokenizerFast,
-    supervised: bool,
-) -> dict[str, Tensor]:
-    """Tokenize inputs."""
-    tokenized = tokenizer(
-        example["input"],
-        return_tensors="pt",
-        padding=True,
-    )
-    tokenized.pop("attention_mask", None)
-
-    # If output is not supervised (e.g., for MLPs) then we only keep the final target
-    # value since its sequence classification, not token classification.
-    tokenized["labels"] = tokenizer(
-        example["target"],
-        return_tensors="pt",
-        padding=True,
-    )["input_ids"]
-    if not supervised:
-        tokenized["labels"] = tokenized["labels"][:, -1]
-
-    return tokenized
-
-
-def get_dataset(
-    group: str,
-    k: int,
-    strict_len: bool,
-    train_size: float,
-    data_dir: str | Path,
-    supervised: bool = True,
-    max_samples: int | None = None,
-) -> dict:
-    """Construct dataset."""
-    assert train_size > 0 and train_size <= 1, "`train_size` must be in (0,1]"
-
-    if strict_len:
-        assert k > 1, "`k` must be at least 2"
-        data_paths = [data_dir / f"{group}={i}.csv" for i in [2, k]]
-        data_paths = list(OrderedSet(data_paths))
-        if not data_paths[0].exists():
-            raise FileNotFoundError(f"You must have data for {group}={2}.")
-        log.info("Constructing dataset from:")
-        log.info("  " + "\n  ".join(map(str, data_paths)))
-    else:
-        data_paths = [data_dir / f"{group}={i}.csv" for i in range(2, k + 1)]
-        if not data_paths[0].exists():
-            raise FileNotFoundError(f"You must have data for {group}=2.")
-        data_paths = [p for p in data_paths if p.exists()]
-        data_paths = list(OrderedSet(data_paths))
-        log.info("Constructing dataset from:")
-        log.info("  " + "\n  ".join(map(str, data_paths)))
-
-    # All unique tokens can be found by looking at the k=2 inputs. We create a
-    # a dictionary mapping each token to its index in the vocabulary and use this
-    # to construct the tokenizer.
-    unique_tokens = (
-        pl.read_csv(data_paths[0])
-        .select(pl.col("input").map_batches(lambda x: x.str.split(" ")))
-        .explode("input")
-        .unique()["input"]
-        .to_list()
-    )
-    unique_tokens = {t: int(t) for t in unique_tokens}
-
-    tokenizer_base = Tokenizer(WordLevel())
-    tokenizer_base.pre_tokenizer = WhitespaceSplit()
-    tokenizer_base.add_tokens(sorted(list(unique_tokens.keys()), key=lambda x: int(x)))
-    tokenizer_base.add_special_tokens(SpecialTokens.values())
-    tokenizer_base.post_processor = TemplateProcessing(
-        single=f"{SpecialTokens.BOS} $A",
-        special_tokens=[
-            (SpecialTokens.BOS, tokenizer_base.token_to_id(SpecialTokens.BOS))
-        ],
-    )
-    tokenizer = PreTrainedTokenizerFast(
-        tokenizer_object=tokenizer_base,
-        bos_token=SpecialTokens.BOS.value,
-        unk_token=SpecialTokens.UNK.value,
-        eos_token=SpecialTokens.EOS.value,
-        sep_token=SpecialTokens.SEP.value,
-        cls_token=SpecialTokens.CLS.value,
-        mask_token=SpecialTokens.MASK.value,
-        pad_token=SpecialTokens.PAD.value,
-    )
-    tokenizer.padding_side = "right"
-    tokenize_map = partial(tokenize, tokenizer=tokenizer, supervised=supervised)
-
-    # Construct dataset
-    if len(data_paths) == 1:
-        dataset = (
-            load_dataset("csv", data_files=str(data_paths[0]), split="all")
-            .remove_columns(["seed"])
-            .map(tokenize_map, batched=True)
-            .remove_columns(["input", "target", "token_type_ids"])
-        )
-        if max_samples is not None:
-            num_samples = min(len(dataset), max_samples)
-            dataset = dataset.select(range(num_samples))
-        if train_size < 1:
-            dataset = dataset.train_test_split(train_size=train_size)
-    else:
-        train_data = [
-            load_dataset("csv", data_files=str(d_path), split="all")
-            .remove_columns(["seed"])
-            .map(tokenize_map, batched=True)
-            .remove_columns(["input", "target", "token_type_ids"])
-            for d_path in data_paths[:-1]
-        ]
-        k_data = (
-            load_dataset("csv", data_files=str(data_paths[-1]), split="all")
-            .remove_columns(["seed"])
-            .map(tokenize_map, batched=True)
-            .remove_columns(["input", "target", "token_type_ids"])
-        )
-
-        if max_samples is not None:
-            k_data = k_data.select(range(min(len(k_data), max_samples)))
-            train_data = [t.select(range(min(len(t), max_samples))) for t in train_data]
-
-        train_data = concatenate_datasets(train_data)
-
-        if train_size < 1:
-            dataset = k_data.train_test_split(train_size=train_size)
-            dataset["train"] = concatenate_datasets([dataset["train"], train_data])
-        else:
-            dataset = concatenate_datasets([train_data, k_data])
-
-    return {
-        "dataset": dataset.with_format("torch"),
-        "tokenizer": tokenizer,
-        "n_vocab": tokenizer_base.get_vocab_size(with_added_tokens=True),
-    }
-
-
-def compute_metrics(
-    data: list[(Tensor, Tensor)],
-    tokenizer: PreTrainedTokenizerFast,
-    metric_fns: dict[str, Callable] = {
-        "loss": ce_loss,
-        "token_accuracy": token_accuracy,
-        "sequence_accuracy": sequence_accuracy,
-    },
-    prefix: str | None = None,
-) -> dict:
-    """Compute metrics."""
-    values_dict = {}
-
-    data = detach_and_pad(data, pad_token_id=tokenizer.pad_token_id)
-    predicted_logits = data["predictions"]
-    target_tokens = data["targets"]
-
-    prefix_str = "" if prefix is None else f"{prefix}/"
-    for metric_name, metric_fn in metric_fns.items():
-        values_dict[prefix_str + metric_name] = metric_fn(
-            predicted_logits, target_tokens, tokenizer.pad_token_id
-        )
-
-    return values_dict
-
-
-def create_scheduler(optimizer, scheduler_type: str, warmup_steps: int, total_steps: int, min_lr_ratio: float = 0.1):
-    """Create a learning rate scheduler with warmup."""
-    if scheduler_type == "none":
-        return None
-    
-    # Warmup scheduler
-    warmup_scheduler = LinearLR(
-        optimizer, 
-        start_factor=0.01,  # Start at 1% of initial LR
-        end_factor=1.0,     # End at full LR
-        total_iters=warmup_steps
-    )
-    
-    if scheduler_type == "cosine":
-        # Cosine annealing after warmup
-        main_scheduler = CosineAnnealingLR(
-            optimizer, 
-            T_max=total_steps - warmup_steps,
-            eta_min=optimizer.param_groups[0]['lr'] * min_lr_ratio
-        )
-    elif scheduler_type == "linear":
-        # Linear decay after warmup
-        main_scheduler = LinearLR(
-            optimizer,
-            start_factor=1.0,
-            end_factor=min_lr_ratio,
-            total_iters=total_steps - warmup_steps
-        )
-    else:
-        raise ValueError(f"Unknown scheduler type: {scheduler_type}")
-    
-    # Combine warmup + main scheduler
-    if warmup_steps > 0:
-        scheduler = SequentialLR(
-            optimizer, 
-            schedulers=[warmup_scheduler, main_scheduler],
-            milestones=[warmup_steps]
-        )
-    else:
-        scheduler = main_scheduler
-    
-    return scheduler
 
 
 def train_mlp(
     # Data parameters
     group: str,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     # Model parameters
     d_model: int = 512,
     d_ff: int = 2048,
@@ -498,11 +230,11 @@ def train_trns(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     d_model: int = 512,
     n_heads: int = 8,
@@ -529,13 +261,13 @@ def train_trns(
     min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
     causal: bool = True,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
     project_name: str = "word_problem_trns",
-    run_name: str | None = None,
+    run_name: Optional[str] = None,
     logging: bool = True,
 ):
     """Train transformer model."""
@@ -838,11 +570,11 @@ def train_mamba(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     d_model: int = 512,
     dropout: float = 0.0,
@@ -860,9 +592,13 @@ def train_mamba(
     beta2: float = 0.999,
     op_eps: float = 1e-8,
     weight_decay: float = 0.01,
+    # Scheduling parameters
+    warmup_steps: int = 500,
+    scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
+    min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
@@ -1117,11 +853,11 @@ def train_s4(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     d_model: int = 1174,
     # d_state: int = 64,
@@ -1138,9 +874,13 @@ def train_s4(
     beta2: float = 0.999,
     op_eps: float = 1e-8,
     weight_decay: float = 0.01,
+    # Scheduling parameters
+    warmup_steps: int = 500,
+    scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
+    min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
@@ -1391,11 +1131,11 @@ def train_ids4(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     d_model: int = 255,  # weird value, approximates default transformer num_params
     d_state: int = 110,  # weird value, approximates default transformer num_params
@@ -1411,9 +1151,13 @@ def train_ids4(
     beta2: float = 0.999,
     op_eps: float = 1e-8,
     weight_decay: float = 0.01,
+    # Scheduling parameters
+    warmup_steps: int = 500,
+    scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
+    min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
@@ -1664,11 +1408,11 @@ def train_srn(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     activation: str = "relu",
     bias: bool = True,
@@ -1685,9 +1429,13 @@ def train_srn(
     beta2: float = 0.999,
     op_eps: float = 1e-8,
     weight_decay: float = 0.01,
+    # Scheduling parameters
+    warmup_steps: int = 500,
+    scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
+    min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
@@ -1955,11 +1703,11 @@ def train_gru(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     bias: bool = True,
     dropout: float = 0.0,
@@ -1975,9 +1723,13 @@ def train_gru(
     beta2: float = 0.999,
     op_eps: float = 1e-8,
     weight_decay: float = 0.01,
+    # Scheduling parameters
+    warmup_steps: int = 500,
+    scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
+    min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
@@ -2238,11 +1990,11 @@ def train_lstm(
     # Data parameters
     group: str,
     k: int,
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     bias: bool = True,
     dropout: float = 0.0,
@@ -2258,9 +2010,13 @@ def train_lstm(
     beta2: float = 0.999,
     op_eps: float = 1e-8,
     weight_decay: float = 0.01,
+    # Scheduling parameters
+    warmup_steps: int = 500,
+    scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
+    min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
@@ -2521,11 +2277,11 @@ def train_looped(
     # Data parameters
     group: str,
     k: int,  # Data parameter
-    data_dir: Path = PROJECT_ROOT / "data",
+    data_dir: Path = Path(__file__).parent.parent / "data",
     strict_len: bool = False,
     train_size: float = 0.8,
     tagging: bool = True,
-    max_samples: int | None = None,
+    max_samples: Optional[int] = None,
     # Model parameters
     d_model: int = 512,
     n_heads: int = 8,
@@ -2547,13 +2303,13 @@ def train_looped(
     scheduler_type: str = "cosine",  # "cosine", "linear", or "none"
     min_lr_ratio: float = 0.1,  # minimum lr as ratio of initial lr
     compile: bool = False,
-    gradient_clip: float | None = None,
-    max_val_acc: float | None = 0.99,
+    gradient_clip: Optional[float] = None,
+    max_val_acc: Optional[float] = 0.99,
     # Misc
     log_level: str = "INFO",
     seed: int = randint(0, 2**32 - 1),
     project_name: str = "word_problem_trns",
-    run_name: str | None = None,
+    run_name: Optional[str] = None,
     logging: bool = True,
 ):
     """Train looped GPT model."""
@@ -2658,7 +2414,7 @@ def train_looped(
                 self.num_parameters = sum(p.numel() for p in self.parameters())
                 
             def forward(self, input_ids):
-                logits, _ = self.gpt(input_ids)
+                logits, _, num_iterations = self.gpt(input_ids)
                 return logits
         
         model = LoopedModel(config)
@@ -2833,6 +2589,304 @@ def train_looped(
 
         # if max_val_acc is not None and best_val_acc >= max_val_acc:
         #     log.info(f"Validation accuracy reached {max_val_acc}. Stopping training.")
+        #     break
+
+    log.info(eval_metrics)
+    accelerator.end_training()
+
+
+def train_with_config(
+    model_config: ModelArgs,
+    dataset_config: DatasetArgs, 
+    training_config: TrainingArgs
+):
+    """Train looped GPT model using configuration dataclasses."""
+    if training_config.seed is None:
+        training_config.seed = randint(0, 2**32 - 1)
+    
+    set_seed(training_config.seed)
+
+    accelerator = Accelerator(log_with="wandb") if training_config.logging else Accelerator()
+    log.setLevel(training_config.log_level)
+
+    # Load dataset
+    datadict = get_dataset(
+        group=dataset_config.group,
+        k=dataset_config.k,
+        strict_len=dataset_config.strict_len,
+        train_size=dataset_config.train_size,
+        data_dir=dataset_config.data_dir,
+        supervised=dataset_config.supervised,
+        max_samples=dataset_config.max_samples,
+    )
+    dataset = datadict["dataset"]
+    n_vocab = datadict["n_vocab"]
+    tokenizer = datadict["tokenizer"]
+    collate_fn = partial(pad_collate, pad_token_id=tokenizer.pad_token_id)
+
+    # Update model config with vocab size
+    model_config.vocab_size = n_vocab
+
+    # Set up logger
+    project_hps = {
+        "batch_size": training_config.batch_size,
+        "betas": (training_config.beta1, training_config.beta2),
+        "compile": training_config.compile,
+        "d_model": model_config.d_model,
+        "dropout_rate": model_config.dropout_rate,
+        "epochs": training_config.epochs,
+        "eps": training_config.op_eps,
+        "group": dataset_config.group,
+        "gradient_clip": training_config.gradient_clip,
+        "k": dataset_config.k,
+        "n_recurrences": model_config.n_recurrences,
+        "lr": training_config.lr,
+        "max_len": model_config.max_len,
+        "max_samples": dataset_config.max_samples,
+        "max_val_acc": training_config.max_val_acc,
+        "n_heads": model_config.n_heads,
+        "n_layers": model_config.n_layers,
+        "n_vocab": n_vocab,
+        "rope_base": model_config.rope_base,
+        "seed": training_config.seed,
+        "strict_len": dataset_config.strict_len,
+        "tagging": dataset_config.tagging,
+        "train_size": dataset_config.train_size,
+        "weight_decay": training_config.weight_decay,
+    }
+
+    init_kwargs = {"config": project_hps}
+    # Construct run_name dynamically if not provided
+    if training_config.run_name is None:
+        training_config.run_name = f"{dataset_config.group.lower()}_k{dataset_config.k}_{model_config.n_layers}layers_{model_config.n_recurrences}recur_lr{training_config.lr}_warmup{training_config.warmup_steps}_{training_config.scheduler_type}_looped"
+    
+    if training_config.run_name is not None:
+        init_kwargs["init_kwargs"] = {"wandb": {"name": training_config.run_name}}
+
+    accelerator.init_trackers(
+        training_config.project_name,
+        **init_kwargs,
+    )
+
+    log.info(f"Config: {pformat(project_hps)}")
+    log.info(f"Dataset: {dataset}")
+
+    # Create model config for LoopedGPT
+    from dataclasses import dataclass
+
+    @dataclass
+    class LoopedModelConfig:
+        d_model: int
+        n_heads: int
+        n_layers: int
+        vocab_size: int
+        max_len: int
+        rope_base: float
+        dropout_rate: float
+        n_recurrences: int
+        loop_start_layer: int
+        loop_end_layer: int
+        k: int
+        adapter_init_identity: bool
+
+    config = LoopedModelConfig(
+        d_model=model_config.d_model,
+        n_heads=model_config.n_heads,
+        n_layers=model_config.n_layers,
+        vocab_size=model_config.vocab_size,
+        max_len=model_config.max_len,
+        rope_base=model_config.rope_base,
+        dropout_rate=model_config.dropout_rate,
+        n_recurrences=model_config.n_recurrences,
+        loop_start_layer=model_config.loop_start_layer,
+        loop_end_layer=model_config.loop_end_layer,
+        k=model_config.k if model_config.k is not None else model_config.n_recurrences,
+        adapter_init_identity=model_config.adapter_init_identity
+    )
+    
+    if dataset_config.tagging:
+        class LoopedModel(torch.nn.Module):
+            def __init__(self, config):
+                super().__init__()
+                self.gpt = LoopedGPT(config)
+                self.num_parameters = sum(p.numel() for p in self.parameters())
+                
+            def forward(self, input_ids):
+                logits, _, num_iterations = self.gpt(input_ids)
+                return logits
+        
+        model = LoopedModel(config)
+    else:
+        raise NotImplementedError("Looped model only supports tagging")
+
+    if training_config.compile:
+        log.info("Compiling model...")
+        model = torch.compile(model)
+        log.info("Model compiled!")
+
+    log.info(f"Model: {model}")
+    log.info(
+        f"Number of parameters: {humanize.intword(model.num_parameters)}"
+        f" ({model.num_parameters})"
+    )
+    log.info(f"Accelerator state: {accelerator.state}")
+
+    device = accelerator.device
+    model = model.to(device)
+    optimizer = optim.AdamW(
+        model.parameters(),
+        lr=training_config.lr,
+        betas=(training_config.beta1, training_config.beta2),
+        eps=training_config.op_eps,
+        weight_decay=training_config.weight_decay,
+    )
+    
+    if dataset_config.train_size < 1:
+        train_dataloader = DataLoader(
+            dataset["train"],
+            shuffle=True,
+            batch_size=training_config.batch_size,
+            collate_fn=collate_fn,
+        )
+        eval_dataloader = DataLoader(
+            dataset["test"],
+            shuffle=False,
+            batch_size=training_config.batch_size,
+            collate_fn=collate_fn,
+        )
+    else:
+        train_dataloader = DataLoader(
+            dataset,
+            shuffle=True,
+            batch_size=training_config.batch_size,
+            collate_fn=collate_fn,
+        )
+        eval_dataloader = DataLoader(
+            dataset,
+            shuffle=True,
+            batch_size=training_config.batch_size,
+            collate_fn=collate_fn,
+        )
+
+    # Calculate total training steps for scheduler
+    steps_per_epoch = len(train_dataloader)
+    total_steps = training_config.epochs * steps_per_epoch
+    
+    # Create scheduler
+    scheduler = create_scheduler(
+        optimizer, 
+        scheduler_type=training_config.scheduler_type, 
+        warmup_steps=training_config.warmup_steps, 
+        total_steps=total_steps,
+        min_lr_ratio=training_config.min_lr_ratio
+    )
+
+    model, optimizer, train_dataloader, eval_dataloader = accelerator.prepare(
+        model, optimizer, train_dataloader, eval_dataloader
+    )
+    
+    # Prepare scheduler if it exists
+    if scheduler is not None:
+        scheduler = accelerator.prepare(scheduler)
+
+    metric_fns = {
+        "loss": ce_loss,
+        "sequence_accuracy": token_accuracy,
+    }
+
+    if dataset_config.tagging:
+        metric_fns["sequence_accuracy"] = sequence_accuracy
+        metric_fns["token_accuracy"] = token_accuracy
+
+    global_step = 0
+    best_val_acc = 0.0
+    for epoch in (n_bar := tqdm(range(training_config.epochs), desc="Epochs", position=0, leave=False)):
+        model.train()
+        train_results = []
+        for batch in (
+            t_bar := tqdm(train_dataloader, desc="Train", position=1, leave=False)
+        ):
+            global_step += 1
+            optimizer.zero_grad()
+
+            source = batch["input_ids"]
+            target = batch["labels"]
+
+            output = model(source)
+
+            predictions, references = accelerator.gather_for_metrics((output, target))
+            train_results.append(
+                compute_metrics(
+                    [(predictions, references)],
+                    tokenizer=tokenizer,
+                    metric_fns=metric_fns,
+                    prefix="train",
+                )
+            )
+
+            target = target.flatten()
+            output = output.flatten(end_dim=-2)
+            loss = F.cross_entropy(output, target)
+
+            if global_step % 100 == 0:
+                log.debug(f"preds: {predictions.argmax(dim=-1)}")
+                log.debug(f"trgts: {references}")
+
+            accelerator.backward(loss)
+
+            if training_config.gradient_clip is not None:
+                torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), training_config.gradient_clip, norm_type=2.0
+                )
+
+            optimizer.step()
+            
+            # Step the scheduler if it exists
+            if scheduler is not None:
+                scheduler.step()
+
+            t_bar.set_postfix({"loss": f"{loss.item():.5f}"})
+
+            # Log training metrics every 50 steps
+            if global_step % 50 == 0:
+                step_train_metrics = reduce_metrics(train_results[-min(50, len(train_results)):])
+                accelerator.log(step_train_metrics, step=global_step)
+                accelerator.log({"step": global_step}, step=global_step)
+
+        accelerator.log({"epoch": epoch}, step=global_step)
+        if train_results:
+            accelerator.log(reduce_metrics(train_results), step=global_step)
+
+        model.eval()
+        eval_results = []
+        for batch in tqdm(eval_dataloader, desc="Eval", position=1, leave=False):
+            source = batch["input_ids"]
+            target = batch["labels"]
+            with torch.no_grad():
+                output = model(source)
+
+            predictions, references = accelerator.gather_for_metrics((output, target))
+
+            eval_results.append(
+                compute_metrics(
+                    [(predictions, references)],
+                    prefix="val",
+                    tokenizer=tokenizer,
+                    metric_fns=metric_fns,
+                )
+            )
+
+        eval_metrics = reduce_metrics(eval_results)
+
+        if eval_metrics["val/sequence_accuracy"] > best_val_acc:
+            best_val_acc = eval_metrics["val/sequence_accuracy"]
+
+        eval_metrics["val/best_sequence_accuracy"] = best_val_acc
+        accelerator.log(eval_metrics, step=global_step)
+        n_bar.set_postfix({"val/acc": f"{eval_metrics['val/sequence_accuracy']:.3f}"})
+
+        # if training_config.max_val_acc is not None and best_val_acc >= training_config.max_val_acc:
+        #     log.info(f"Validation accuracy reached {training_config.max_val_acc}. Stopping training.")
         #     break
 
     log.info(eval_metrics)

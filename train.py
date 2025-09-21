@@ -22,13 +22,13 @@ def get_available_tasks():
     return available_tasks
 
 
-def run_assembly_task(config_path, additional_args):
-    """Run the assembly-registers-task."""
-    task_dir = Path(__file__).parent / "tasks" / "assembly-registers-task"
+def run_task(task_name, config_path, additional_args):
+    """Run a specific task."""
+    task_dir = Path(__file__).parent / "tasks" / task_name
     run_script = task_dir / "run.py"
     
     if not run_script.exists():
-        raise FileNotFoundError(f"Assembly task run script not found: {run_script}")
+        raise FileNotFoundError(f"Task run script not found: {run_script}")
     
     # Convert config path to absolute path
     abs_config_path = str(Path(config_path).resolve())
@@ -36,7 +36,7 @@ def run_assembly_task(config_path, additional_args):
     # Build command
     cmd = [sys.executable, str(run_script), "--config", abs_config_path] + additional_args
     
-    print(f"Running assembly task: {' '.join(cmd)}")
+    print(f"Running {task_name}: {' '.join(cmd)}")
     
     # Change to task directory and run
     original_cwd = os.getcwd()
@@ -48,6 +48,16 @@ def run_assembly_task(config_path, additional_args):
         os.chdir(original_cwd)
 
 
+def run_assembly_task(config_path, additional_args):
+    """Run the assembly-registers-task."""
+    return run_task("assembly-registers-task", config_path, additional_args)
+
+
+def run_state_tracking_task(config_path, additional_args):
+    """Run the state-tracking-task."""
+    return run_task("state-tracking-task", config_path, additional_args)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Training dispatcher for looped transformer experiments",
@@ -55,10 +65,13 @@ def main():
         epilog="""
 Examples:
   # Train assembly task with specific config
-  python train.py --task assembly --config tasks/assembly-registers-task/configs/arithmetic_copy_load_8.yaml
+  python train.py --task assembly-registers-task --config tasks/assembly-registers-task/configs/arithmetic_copy_load_8.yaml
   
-  # Train assembly task with additional arguments
-  python train.py --task assembly --config tasks/assembly-registers-task/configs/base.yaml --use-wandb
+  # Train state tracking task with looped model
+  python train.py --task state-tracking-task --config tasks/state-tracking-task/configs/looped_example.yaml
+  
+  # Train with additional arguments
+  python train.py --task assembly-registers-task --config tasks/assembly-registers-task/configs/base.yaml --use-wandb
         """
     )
     
@@ -93,6 +106,8 @@ Examples:
     try:
         if args.task == "assembly-registers-task":
             return run_assembly_task(str(config_path), unknown_args)
+        elif args.task == "state-tracking-task":
+            return run_state_tracking_task(str(config_path), unknown_args)
         else:
             print(f"Error: Task '{args.task}' is not yet implemented in the dispatcher")
             return 1

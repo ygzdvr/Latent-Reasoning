@@ -1,0 +1,30 @@
+imports:
+  - base.yaml
+
+model:
+  model_type: "LoopedGPT"
+  n_layers: 12
+  d_model: 512
+  n_heads: 8
+  loop_start_layer: 3
+  loop_end_layer: 9
+  k: 3  # n_recurrences = 3
+  adapter_init_identity: true
+
+dataset:
+  group: "A5"
+  k: 10
+  max_samples: 50000
+  train_size: 0.8
+  strict_len: false
+
+training:
+  exp_name: "A5_looped_state_tracking_k10_3recur"
+  epochs: 500
+  batch_size: 256
+  lr: 0.0001
+  warmup_steps: 500
+  scheduler_type: "cosine"
+  min_lr_ratio: 0.1
+  gradient_clip: 1.0
+  project_name: "word_problem_trns"

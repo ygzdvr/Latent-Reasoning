@@ -10,7 +10,7 @@ import torch
 class DatasetArgs:
     num_registers: int = 4
     modulus: int = 16
-    max_program_len: int = 16
+    max_program_len: int = 32
     max_exec_steps: int = 20
     num_samples: int = 1000000
     max_loops: int = 0
