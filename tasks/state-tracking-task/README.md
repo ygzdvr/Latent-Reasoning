@@ -96,7 +96,6 @@ sbatch scripts/run_state_tracking.slurm --epochs 300 --lr 0.0003
 The task provides multiple training functions:
 - `train_with_config()`: Uses configuration dataclasses (recommended)
 - `train_looped()`: Direct function with parameters
-- Other model types: `train_trns()`, `train_mamba()`, `train_s4()`, etc.
 
 ## A5 Experiment Configurations
 
