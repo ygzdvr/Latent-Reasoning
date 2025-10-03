@@ -1,0 +1,30 @@
+imports:
+  - base.yaml
+
+model:
+  model_type: "LoopedGPT"
+  n_layers: 4  # 1-2-1 architecture
+  d_model: 512
+  n_heads: 8
+  loop_start_layer: 1
+  loop_end_layer: 2
+  k: 4  # 4 loops
+  adapter_init_identity: true
+
+dataset:
+  group: "A5"
+  k: 10
+  max_samples: 1000000
+  train_size: 0.9
+  strict_len: true
+
+training:
+  exp_name: "A5_121_state_tracking_k10_4loops"
+  epochs: 500
+  batch_size: 256
+  lr: 0.0001
+  warmup_steps: 500
+  scheduler_type: "cosine"
+  min_lr_ratio: 0.1
+  gradient_clip: 1.0
+  project_name: "a5_121_experiments"
