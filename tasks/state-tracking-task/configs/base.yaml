@@ -1,16 +1,37 @@
 model:
+  model_type: "LoopedGPT"
   d_model: 512
   n_heads: 8
   n_layers: 18
   dropout_rate: 0.0
   rope_base: 10000.0
   max_len: 2048
-  # Looped model specific parameters
-  n_recurrences: 1
+  
+  # --- Looped model specific parameters ---
   loop_start_layer: 3
   loop_end_layer: 9
-  k: null
-  adapter_init_identity: false
+
+  # --- New Architectural and Recurrence Parameters ---
+  # Defines the normalization scheme within each transformer block.
+  block_type: "pre-norm"
+  # The normalization layer to use throughout the model.
+  norm_class_name: "RMSNorm"
+
+  # The sampling scheme for the number of iterations. "fixed" is used to match the old `n_recurrences: 1`.
+  sampling_scheme: "fixed" 
+  # The target average for the total number of recurrent steps.
+  mean_recurrence: 1
+  # The target average for steps to backpropagate through.
+  mean_backprop_depth: 1
+
+  # How the static input is combined with the dynamic state.
+  injection_type: "linear"
+  # How the initial dynamic state is created.
+  state_init: "static"
+  # If true, injects the current step number into the hidden state.
+  embed_step: false
+  # Adds noise for regularization during training iterations.
+  intermediate_noise_injection: 0.0
 
 dataset:
   group: "Z3"
@@ -20,7 +41,7 @@ dataset:
   tagging: true
   max_samples: null
   supervised: true
-  data_dir: "/scratch/gpfs/hd0216/looped/Experiments-for-Latent-Reasoning-And-Looped-Transformers/tasks/state-tracking-task/data"
+  data_dir: "/user/jalal.naghiyev/u13581/latent/Experiments-for-Latent-Reasoning-And-Looped-Transformers/tasks/state-tracking-task/data"
 
 training:
   epochs: 500

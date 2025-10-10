@@ -1,0 +1,59 @@
+# imports base configuration
+imports:
+  - base.yaml
+
+model:
+  model_type: "LoopedGPT"
+  n_layers: 12
+  d_model: 512
+  n_heads: 8
+  loop_start_layer: 3
+  loop_end_layer: 9
+  
+  # --- New Recurrence Parameters ---
+  # The sampling scheme for the number of iterations.
+  # Options: "fixed", "simple", "poisson-unbounded"
+  sampling_scheme: "poisson-unbounded"
+  
+  # The target average for the total number of recurrent steps.
+  mean_recurrence: 8
+  
+  # The target average for steps to backpropagate through (Truncated BPTT).
+  mean_backprop_depth: 4
+  
+  # How the static input is combined with the dynamic state.
+  # Options: "add", "linear"
+  injection_type: "linear"
+
+  # How the initial dynamic state is created.
+  # Options: "static" (copy of input), "zero", "normal" (random noise)
+  state_init: "static"
+  
+  # If true, injects the current step number into the hidden state.
+  embed_step: true
+  
+  # Adds noise for regularization during training iterations.
+  intermediate_noise_injection: 0.01
+  
+  # The normalization layer to use throughout the model.
+  # Options: "RMSNorm", "LayerNorm"
+  norm_class_name: "RMSNorm"
+
+dataset:
+  group: "A5"
+  k: 10
+  max_samples: 1000000
+  train_size: 0.9
+  strict_len: true
+
+training:
+  # Updated experiment name to reflect the new configuration
+  exp_name: "A5_looped_poisson8-4_noise_1M_500epochs"
+  epochs: 500
+  batch_size: 256
+  lr: 0.0001
+  warmup_steps: 500
+  scheduler_type: "cosine"
+  min_lr_ratio: 0.1
+  gradient_clip: 1.0
+  project_name: "word_problem_trns"
