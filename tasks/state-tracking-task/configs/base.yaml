@@ -13,7 +13,7 @@ model:
 
   # --- New Architectural and Recurrence Parameters ---
   # Defines the normalization scheme within each transformer block.
-  block_type: "pre-norm"
+  block_type: "sandwich"
   # The normalization layer to use throughout the model.
   norm_class_name: "RMSNorm"
 

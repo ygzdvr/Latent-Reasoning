@@ -24,8 +24,8 @@ from .utils import (
     reduce_metrics,
     sequence_accuracy,
     token_accuracy,
-    pad_collate, 
-    compute_metrics, 
+    pad_collate,
+    compute_metrics,
     create_scheduler
 )
 from models.looped_model import LoopedGPT
@@ -50,7 +50,7 @@ def create_training_plots(metrics_history, plots_dir):
     """Create and save training plots."""
     plots_dir = Path(plots_dir)
     plots_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Extract epoch data if available, otherwise generate range
     epochs = metrics_history.get('epoch', [])
     if not epochs:
@@ -73,7 +73,7 @@ def create_training_plots(metrics_history, plots_dir):
     plt.grid(True, alpha=0.3)
     plt.savefig(plots_dir / 'loss_curves.png', dpi=300, bbox_inches='tight')
     plt.close()
-    
+
     # Plot training and validation accuracy
     plt.figure(figsize=(10, 6))
     if 'train/sequence_accuracy' in metrics_history and metrics_history['train/sequence_accuracy']:
@@ -88,19 +88,19 @@ def create_training_plots(metrics_history, plots_dir):
     plt.grid(True, alpha=0.3)
     plt.savefig(plots_dir / 'accuracy_curves.png', dpi=300, bbox_inches='tight')
     plt.close()
-    
+
     print(f"Plots saved to {plots_dir}")
 
 
 def train_with_config(
     model_config: ModelArgs,
-    dataset_config: DatasetArgs, 
+    dataset_config: DatasetArgs,
     training_config: TrainingArgs
 ):
     """Train looped GPT model using configuration dataclasses."""
     if training_config.seed is None:
         training_config.seed = randint(0, 2**32 - 1)
-    
+
     set_seed(training_config.seed)
 
     # Create experiment directory for local saving
@@ -109,30 +109,36 @@ def train_with_config(
     exp_name = training_config.exp_name or f"{dataset_config.group}_k{dataset_config.k}_{model_config.n_layers}L_{recur_info}"
     exp_dir = Path(__file__).parent.parent / "experiments" / f"{exp_name}_{timestamp}"
     exp_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Create subdirectories
     (exp_dir / "checkpoints").mkdir(exist_ok=True)
     (exp_dir / "plots").mkdir(exist_ok=True)
     (exp_dir / "logs").mkdir(exist_ok=True)
-    
+
     accelerator = Accelerator(log_with="wandb" if training_config.logging else None)
-    
+
     if accelerator.is_main_process and training_config.logging:
         wandb_entity = os.getenv("WANDB_ENTITY", "assembly-gpt")
         wandb_project = os.getenv("WANDB_PROJECT", training_config.project_name or "default_project")
 
-        wandb.init(
-            project=wandb_project,
-            entity=wandb_entity,
-            name=training_config.run_name,
+        accelerator.init_trackers(
+            project_name=wandb_project,
             config={
                 "model": vars(model_config),
                 "dataset": vars(dataset_config),
-                "training": vars(training_config)
+                "training": vars(training_config),
+            },
+            init_kwargs={
+                "wandb": {
+                    "entity": wandb_entity,
+                    "name": training_config.run_name,
+                }
             }
         )
         print(f"🚀 WandB initialized! View your run at: {wandb.run.url}")
-    
+    elif accelerator.is_main_process:
+        log.info("Weights & Biases logging is disabled. Set `logging=True` in TrainingArgs to enable.")
+
     log.setLevel(training_config.log_level)
 
     # Load dataset
@@ -207,7 +213,7 @@ def train_with_config(
         eps=training_config.op_eps,
         weight_decay=training_config.weight_decay,
     )
-    
+
     if dataset_config.train_size < 1:
         train_dataloader = DataLoader(
             dataset["train"],
@@ -237,11 +243,11 @@ def train_with_config(
 
     steps_per_epoch = len(train_dataloader)
     total_steps = training_config.epochs * steps_per_epoch
-    
+
     scheduler = create_scheduler(
-        optimizer, 
-        scheduler_type=training_config.scheduler_type, 
-        warmup_steps=training_config.warmup_steps, 
+        optimizer,
+        scheduler_type=training_config.scheduler_type,
+        warmup_steps=training_config.warmup_steps,
         total_steps=total_steps,
         min_lr_ratio=training_config.min_lr_ratio
     )
@@ -249,7 +255,7 @@ def train_with_config(
     model, optimizer, train_dataloader, eval_dataloader, scheduler = accelerator.prepare(
         model, optimizer, train_dataloader, eval_dataloader, scheduler
     )
-    
+
     metric_fns = { "loss": ce_loss }
     if dataset_config.tagging:
         metric_fns["sequence_accuracy"] = sequence_accuracy
@@ -257,7 +263,7 @@ def train_with_config(
 
     global_step = 0
     best_val_acc = 0.0
-    
+
     for epoch in (n_bar := tqdm(range(training_config.epochs), desc="Epochs", position=0, disable=not accelerator.is_main_process)):
         model.train()
         epoch_train_losses = []
@@ -270,7 +276,7 @@ def train_with_config(
             target = batch["labels"]
 
             logits, loss, num_iterations = model(source, targets=target)
-            
+
             accelerator.backward(loss)
 
             if training_config.gradient_clip is not None:
@@ -280,7 +286,7 @@ def train_with_config(
             scheduler.step()
 
             t_bar.set_postfix({"loss": f"{loss.item():.5f}"})
-            
+
             # Gather metrics across devices for epoch averaging
             loss_gathered = accelerator.gather(loss.repeat(training_config.batch_size))
             epoch_train_losses.extend(loss_gathered.detach().cpu().numpy())
@@ -293,7 +299,7 @@ def train_with_config(
                     metric_fns={"sequence_accuracy": sequence_accuracy},
                     prefix="train",
                 )
-                epoch_train_accs.append(metrics["train/sequence_accuracy"])
+                epoch_train_accs.append( metrics["train/sequence_accuracy"])
 
             if global_step % 50 == 0:
                 log_metrics = {
@@ -310,9 +316,10 @@ def train_with_config(
             "train/sequence_accuracy": avg_train_acc
         }
         accelerator.log({"epoch": epoch, **epoch_train_metrics}, step=global_step)
-        metrics_history["train/loss"].append(avg_train_loss)
-        metrics_history["train/sequence_accuracy"].append(avg_train_acc)
-        
+        # FIX: Convert numpy types to native Python types for JSON serialization
+        metrics_history["train/loss"].append(float(avg_train_loss))
+        metrics_history["train/sequence_accuracy"].append(float(avg_train_acc))
+
         # --- Validation Loop ---
         model.eval()
         eval_results = []
@@ -341,17 +348,20 @@ def train_with_config(
 
         eval_metrics["val/best_sequence_accuracy"] = best_val_acc
         accelerator.log(eval_metrics, step=global_step)
-        
-        metrics_history["val/loss"].append(eval_metrics.get("val/loss"))
-        metrics_history["val/sequence_accuracy"].append(eval_metrics.get("val/sequence_accuracy"))
+
+        # FIX: Convert numpy types to native Python types for JSON serialization
+        val_loss = eval_metrics.get("val/loss")
+        val_acc = eval_metrics.get("val/sequence_accuracy")
+        metrics_history["val/loss"].append(float(val_loss) if val_loss is not None else None)
+        metrics_history["val/sequence_accuracy"].append(float(val_acc) if val_acc is not None else None)
         metrics_history["epoch"].append(epoch)
-        
+
         n_bar.set_postfix({"val/acc": f"{eval_metrics.get('val/sequence_accuracy', 0):.3f}"})
 
         if training_config.max_val_acc is not None and best_val_acc >= training_config.max_val_acc:
             log.info(f"Validation accuracy reached {training_config.max_val_acc}. Stopping training.")
             break
-            
+
     # --- End of Training ---
     if accelerator.is_main_process:
         log.info(f"Final evaluation metrics: {eval_metrics}")
@@ -359,7 +369,6 @@ def train_with_config(
         with open(exp_dir / "logs" / "metrics_history.json", "w") as f:
             json.dump(metrics_history, f, indent=2)
         create_training_plots(metrics_history, exp_dir / "plots")
-        
+
     accelerator.end_training()
     log.info(f"Training completed. Results saved to: {exp_dir}")
-

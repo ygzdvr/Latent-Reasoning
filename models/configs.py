@@ -21,7 +21,7 @@ class ModelArgs:
     pad_token_id: int = -1
     
     # --- New Architectural Parameters ---
-    block_type: Literal["pre-norm", "post-norm", "sandwich"] = "pre-norm"
+    block_type: Literal["pre-norm", "post-norm", "sandwich"] = "sandwich"
     norm_class_name: Literal["LayerNorm", "RMSNorm"] = "RMSNorm"
     norm_eps: float = 1e-5
 
